@@ -20,10 +20,13 @@ if errorlevel 1 call :find_vs_cmake
 "%CMAKE%" --version >nul 2>nul
 if errorlevel 1 goto :no_cmake
 
-if exist "build-vs\CMakeCache.txt" goto :build
-echo Prva konfiguracija projekta - CMake bira najnoviji instalirani Visual Studio...
+rem Konfiguracija se preskace tek kad postoji generisan projekat (a ne samo CMakeCache.txt, koji ostane
+rem i poslije neuspjele konfiguracije, npr. dok nije instaliran C++ workload u Visual Studiju).
+if exist "build-vs\prs_erosion.vcxproj" goto :build
+if exist "build-vs" rmdir /s /q "build-vs"
+echo Konfiguracija projekta - CMake bira najnoviji instalirani Visual Studio...
 "%CMAKE%" -S . -B build-vs -A x64
-if errorlevel 1 goto :fail
+if errorlevel 1 goto :config_fail
 
 :build
 echo Gradim projekat - samo izmijenjeni fajlovi...
@@ -49,6 +52,14 @@ goto :eof
 :no_cmake
 echo GRESKA: CMake nije pronadjen. Instalirajte CMake ili Visual Studio sa C++ podrskom,
 echo         ili pokrenite iz "Developer PowerShell for VS".
+exit /b 1
+
+:config_fail
+rem Obrisi nedovrsenu konfiguraciju da sljedece pokretanje krene ispocetka.
+if exist "build-vs" rmdir /s /q "build-vs"
+echo.
+echo GRESKA: konfiguracija nije uspjela. Ako pise "could not find any instance of Visual Studio",
+echo         u Visual Studio Installeru dodajte workload "Desktop development with C++".
 exit /b 1
 
 :fail
