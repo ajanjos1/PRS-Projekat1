@@ -1,0 +1,12 @@
+{
+  "window": {
+    "width": 1440,
+    "height": 860,
+    "vsync": true,
+    "title": "PRS - erodirani teren"
+  },
+  "shadow_map": {
+    "width": 2048,
+    "height": 2048
+  }
+}

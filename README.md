@@ -99,14 +99,15 @@ cmake --build build -j
 
 ## 3. Pokretanje simulacije
 
-Program se pokreće **iz korijena projekta** (rezultati idu u `output/<ime_mape>/`). Teren se može dobiti na tri
-načina:
+Program se pokreće **iz korijena projekta** (rezultati idu u `output/<ime_mape>/`). Ručnog učitavanja height mape i
+unosa njenih metapodataka (veličina ćelije, min/max visina, invertovanje) **više nema**: teren se bira na karti, a
+njegova skala uvijek dolazi iz metapodataka birača (`<ime>.terrain.json`). **Izlaz programa je prozor renderera** s
+erodiranim terenom (vidi [odjeljak 3.1](#31-izlaz-kroz-renderer)); fajlovi u `output/` se i dalje upisuju.
 
 | Način | Kako | Skala terena |
 |---|---|---|
-| **[1] Karta** (preporučeno) | program otvori birač u pregledniku, teren stiže automatski | automatski (`.terrain.json`) |
-| **[2] Fajl** | putanja do PNG/JPEG height mape | iz `.terrain.json` pored slike, inače se unosi |
-| **Komandna linija** | `--input … --rain … --hours …` | iz `.terrain.json` ili `--cell/--min/--max` |
+| **[1] Karta** (interaktivno) | program otvori birač u pregledniku, teren stiže automatski | automatski (`.terrain.json`) |
+| **Komandna linija** | `--input tereni/<ime>.png --rain … --hours …` (ponovno pokretanje već odabranog terena) | obavezno `<ime>.terrain.json` pored slike |
 
 ### Odabir terena na karti (birač terena)
 
@@ -121,15 +122,12 @@ na karti**:
 4. Program ih spremi u `tereni/<ime>.png` i `tereni/<ime>.terrain.json`, učita, ispiše metapodatke (veličina ćelije,
    najniža i najviša visina u metrima, koordinate) i pita samo `Koristiti ove vrijednosti terena? [D/n]`. Ostaje kiša.
 
-Dok program čeka preglednik, **Enter** prekida čekanje; tada se koristi rezervni način: preuzmi oba fajla
-(„Preuzmi oba fajla“), vrati se u program i pritisni Enter – program nađe najnoviji izvoz u folderu Preuzimanja.
-Isti rezervni način se koristi ako se lokalni server ne može pokrenuti. Upload bez ispravnog tokena ili s tuđim
+Dok program čeka preglednik, **Enter** prekida čekanje i vraća u meni. Upload bez ispravnog tokena ili s tuđim
 `Host` zaglavljem server odbija, a ime fajla iz preglednika se čisti (nema izlaska iz foldera `tereni/`).
 
-Isto vrijedi za opciju **[2]** i za komandnu liniju: ako pored slike postoji `<ime>.terrain.json`, skala se učita iz
-njega (`--terrain-json FAJL` navodi drugi fajl; zadane opcije `--cell/--min/--max` imaju prednost). Ako je slika
-kasnije **smanjena** (isti omjer stranica), veličina ćelije se sama preračuna; za promijenjen omjer stranica program
-odbija metapodatke i traži ručni unos.
+Isto vrijedi za komandnu liniju: uz sliku mora postojati `<ime>.terrain.json` (`--terrain-json FAJL` navodi drugi
+fajl); bez njega program prijavi grešku i traži da se teren odabere na karti. Ako je slika kasnije **smanjena** (isti
+omjer stranica), veličina ćelije se sama preračuna; za promijenjen omjer stranica program odbija metapodatke.
 
 Kako radi i šta treba znati:
 - **Podaci:** AWS Terrain Tiles (Mapzen), Terrarium pločice – javne, bez ključa. Visina je kodirana u boji piksela,
@@ -144,10 +142,10 @@ Kako radi i šta treba znati:
 - **Treba internet** (karta, pločice). Pretraga mjesta koristi Nominatim. Atribucija se prikazuje na stranici i upisuje u
   JSON: „SRTM data courtesy of the U.S. Geological Survey“, „Produced using Copernicus data and information funded by
   the European Union - EU-DEM layers“, Mapzen/AWS Terrain Tiles, © OpenStreetMap contributors.
-- Ako program ne može sam otvoriti preglednik, ispiše adresu `http://127.0.0.1:…`; otvori je ručno. Stranica radi i
-  otvorena dvoklikom kao fajl – tada se fajlovi preuzimaju ručno (opcija [2]).
+- Ako program ne može sam otvoriti preglednik, ispiše adresu `http://127.0.0.1:…`; otvori je ručno. Ako lokalni server
+  ne može da se pokrene, program to prijavi i vraća se u meni.
 
-### Iz fajla (interaktivno)
+### Primjer interaktivne sesije
 
 Sva pitanja i poruke su na bosanskom. Prazan unos (Enter) uzima zadanu vrijednost u uglastoj zagradi.
 
@@ -158,33 +156,33 @@ Sva pitanja i poruke su na bosanskom. Prazan unos (Enter) uzima zadanu vrijednos
 ================================================
 
 [1] Odaberi teren na karti (otvara preglednik)
-[2] Učitaj heightmapu iz fajla
-[3] Izlaz
+[2] Izlaz
 
 Odaberite opciju:
-> 2
+> 1
 
-Unesite putanju do heightmape (.png, .jpg, .jpeg; prazno = povratak na meni):
-> assets/heightmaps/primjer_1/height-map-input-try-1-height-map-16bit-texturemap-app-2026-11-08.png
+Otvaram birač terena u pregledniku:
+  http://127.0.0.1:52155/?token=…
 
+Čekam teren iz preglednika... (Enter = odustani)
+
+Teren je primljen iz preglednika (312 KB) i spremljen:
+  tereni/teren_N43.707_E018.266_512x512.png
+  tereni/teren_N43.707_E018.266_512x512.terrain.json
+
+Učitavam teren...
 Heightmapa je uspješno učitana!
 
-Rezolucija: 412 x 221 (nije kvadratna)
+Rezolucija: 512 x 512
 Format: PNG
-Broj kanala: 1
 Dubina boje: 16 bita po kanalu
 
 ----------------------------------------
-KONFIGURACIJA TERENA
+TEREN
 ----------------------------------------
-Veličina ćelije u metrima (širina terena u metrima / broj piksela) [zadano: 30]:
-> (Enter)
-Minimalna visina u metrima (crni piksel) [zadano: 0]:
-> (Enter)
-Maksimalna visina u metrima (bijeli piksel) [zadano: 100]:
-> (Enter)
-Invertovati heightmapu (bijelo = najniže)? [d/N]:
-> (Enter)
+Pronađeni metapodaci terena (teren_N43.707_E018.266_512x512.terrain.json):
+  Veličina ćelije: 11.3162 m
+  Visina terena: 1002.97 .. 1901.26 m
 
 ----------------------------------------
 KONFIGURACIJA KIŠE
@@ -234,17 +232,16 @@ uzima podrazumijevanu vrijednost; decimalni zarez i tačka su dozvoljeni.
 
 ```bat
 prs_erosion --input assets\heightmaps\primjer_3\mali-otocic-height-map-16bit-texturemap-app-2026-11-08.png --rain 100 --hours 5
-prs_erosion --input teren.png --rain 50 --hours 2 --runoff 1 --cell 10 --min 200 --max 900 --boundary open
-prs_erosion --input teren.jpg --rain 100 --hours 1 --invert --out output\moj_test --csv
+prs_erosion --input tereni\moj_teren.png --rain 50 --hours 2 --runoff 1 --boundary open
+prs_erosion --input tereni\moj_teren.png --rain 100 --hours 1 --out output\moj_test --csv --no-render
 prs_erosion --help
 ```
 
 | Opcija | Značenje | Podrazumijevano |
 |---|---|---|
-| `--input`, `--rain`, `--hours` | height mapa, ukupna kiša [L/m²], trajanje [h] | obavezno |
-| `--cell`, `--min`, `--max` | veličina ćelije [m], visina crnog i bijelog piksela [m] | 30, 0, 100 |
+| `--input`, `--rain`, `--hours` | teren iz birača (PNG + `.terrain.json`), ukupna kiša [L/m²], trajanje [h] | obavezno |
 | `--terrain-json` | metapodaci iz birača terena (zadano `<ime slike>.terrain.json` pored slike) | – |
-| `--invert` | bijelo = najniže | ne |
+| `--no-render` | ne otvaraj prozor renderera na kraju | renderer se otvara |
 | `--runoff` | period oticanja nakon kiše [h] | 0 |
 | `--boundary` | `closed` (zid) ili `open` (voda i sediment mogu izaći) | closed |
 | `--manning` | Manningov koeficijent n [s/m^(1/3)] | 0.04 |
@@ -258,6 +255,22 @@ prs_erosion --help
 
 Kodovi izlaza: 0 uspjeh, 1 neispravni argumenti, 2 mapa nije učitana, 3 simulacija prekinuta, 4 greška izvoza.
 
+### 3.1 Izlaz kroz renderer
+
+Kad simulacija završi i fajlovi su upisani, program otvara prozor **OpenGL forward renderera**
+([bazman11/opengl-forward-renderer-erosion](https://github.com/bazman11/opengl-forward-renderer-erosion)) s
+erodiranim terenom. Prozor se zatvara običnim zatvaranjem, nakon čega se program vraća u meni.
+
+- Teren se crta renderovim PBR shaderom za teren (zone visina/nagiba, sjene, magla). Visine su **tačno** visine iz
+  simulacije (renderer ne primjenjuje svoje zaglađivanje ni proceduralnu eroziju na ovaj teren).
+- Panel **Terrain** (otvoren prema zadanim postavkama): prebacivanje **Erodirani teren / Original**, način prikaza
+  (teren, teren + erozija, samo erozija/taloženje, visina, nagib, normale), prag pune boje, vertikalno uvećanje.
+- Boje: **crveno = erozija** (teren snižen), **plavo = taloženje** (teren podignut); razlika Δh = poslije − prije.
+- Kamera: WASD + miš, `TAB` oslobađa miš, `X` sakriva panel, `F11` cijeli ekran.
+- `--no-render` isključuje prozor (za skripte i testove); program izgrađen s `-DPRS_WITH_RENDERER=OFF` ga nema uopšte.
+- Zahtjevi: OpenGL 3.3+ (renderer pokušava 4.6 pa niže). Na računaru bez GPU-a/prikaza prozor se ne može otvoriti –
+  program tada ispiše razlog, a rezultati su ipak u `output/`.
+
 ## 4. Kako se učitava height mapa
 
 - Podržano: **PNG** (8 i 16 bita; sivo, sivo+alfa, RGB, RGBA) i **JPEG** (`.jpg`, `.jpeg`). Format se
@@ -267,14 +280,14 @@ Kodovi izlaza: 0 uspjeh, 1 neispravni argumenti, 2 mapa nije učitana, 3 simulac
   ITU-R BT.709 (`0.2126 R + 0.7152 G + 0.0722 B`). Alfa kanal se zanemaruje.
 - Visine se interno čuvaju kao `double` u metrima: `h = min + (piksel / maks_vrijednost) · (max − min)`.
   Simulacija se nikad ne radi nad `uint8` pikselima.
-- **Fizička skala:** slika ne zna koliko metara je piksel ni koliki je visinski raspon. Za teren s karte to
-  dolazi iz `.terrain.json`; inače se zadaje (veličina ćelije, minimalna i maksimalna visina), podrazumijevano
-  **30 m po pikselu, 0–100 m** – pretpostavke modela, ne stvarne geografske dimenzije.
+- **Fizička skala:** slika ne zna koliko metara je piksel ni koliki je visinski raspon, pa je program uzima
+  isključivo iz `.terrain.json` (stvarna razmjera i visine s karte). Ručnog unosa nema. Priloženi primjeri u
+  `assets/heightmaps/` imaju uz sebe `.terrain.json` sa pretpostavkom **30 m po pikselu, 0–100 m**.
 - **JPEG** je kompresija s gubicima: artefakti (blokovi 8×8, "zvonjenje" uz ivice) postaju lažne neravnine
   terena koje voda "vidi"; program na to upozorava. Za najbolje rezultate koristiti 16-bitni PNG.
 - Primjeri iz priloga su u [`assets/heightmaps/`](assets/heightmaps/README.md) (412×221, 554×554, 736×736).
 - Solver ne prima putanju do slike nego apstraktni teren (`Heightmap`). Birač terena na karti puni isti objekat
-  preko 16-bitnog PNG-a i `.terrain.json` (veličina ćelije, min/max visina), pa ručni unos skale otpada.
+  preko 16-bitnog PNG-a i `.terrain.json` (veličina ćelije, min/max visina); isti objekat se na kraju prikazuje u rendereru.
 
 ## 5. Kako se interpretiraju padavine
 
@@ -360,8 +373,13 @@ python scripts/visualize_results.py output/planina --save output/planina/figure.
 | Konfiguracija (Windows) | `cmake -S . -B build-vs -G "Visual Studio 17 2022" -A x64` (ili `"Visual Studio 18 2026"`) |
 | Build (Windows) | `cmake --build build-vs --config Release` → `build-vs\Release\prs_erosion.exe`, `prs_erosion_tests.exe` |
 | Konfiguracija + build (Linux/macOS) | `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j` |
-| Ciljevi | `prs_erosion_core` (biblioteka), `prs_erosion` (program), `prs_erosion_tests` (testovi) |
-| Opcije | `PRS_BUILD_TESTS` (ON) |
+| Ciljevi | `prs_erosion_core` (biblioteka), `prs_viewer` (prikaz kroz renderer), `prs_erosion` (program), `prs_erosion_tests` (testovi) |
+| Opcije | `PRS_BUILD_TESTS` (ON), `PRS_WITH_RENDERER` (ON), `PRS_RENDERER_SOURCE_DIR` (prazno = FetchContent), `PRS_RENDERER_GIT_TAG` |
+
+**Renderer:** CMake ga sam preuzme (FetchContent) i izgradi zajedno s programom; prvi build traje duže jer gradi GLFW,
+Assimp i ImGui (zahtijeva CMake ≥ 3.26 i internet; na Linuxu i `libgl-dev` te X11 razvojne pakete). Shaderi renderera se
+kopiraju u `<folder programa>/renderer/`. Za lokalni klon: `-DPRS_RENDERER_SOURCE_DIR=C:/put/do/opengl-forward-renderer-erosion`.
+Bez renderera: `-DPRS_WITH_RENDERER=OFF`.
 | Zastavice | C++20; MSVC `/W4 /EHsc /utf-8 /permissive-`; GCC/Clang `-Wall -Wextra -Wpedantic`; Release optimizacija (`/O2`, `-O3`). **Bez** `/openmp`, `-fopenmp`, `/arch:AVX2`, `-mavx2` |
 
 **Šta je stvarno provjereno:**

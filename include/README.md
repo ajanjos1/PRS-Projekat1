@@ -23,5 +23,6 @@ Opšti opis projekta: [korijenski README](../README.md); objašnjenje modela: [d
 Zavisnosti: numerički sloj (`VirtualPipesSolver`, `HydraulicErosion`, `ErosionSimulation`) uključuje samo
 `Grid2D`, `Heightmap`, `Rainfall`, `SimulationConfig`, `SimulationState` i `MathUtils` – **ne zavisi** od
 konzole ni od biblioteke za slike. `HeightmapIO`/`ImageWriter`/`ResultExport` i `ConsoleInput` su odvojeni slojevi.
-Biblioteka stb je u `third_party/stb/` i uključuje se samo u `src/stb_image_impl.cpp`, `src/HeightmapIO.cpp`
-(deklaracije) i `src/ImageWriter.cpp`.
+Biblioteka stb je u `third_party/stb/` i uključuje se samo u `src/HeightmapIO.cpp` (stb_image) i `src/ImageWriter.cpp`
+(stb_image_write); obje implementacije su statičke da se ne sudare s kopijom stb u rendereru. `ErosionViewer.hpp` je
+jedini interfejs prema rendereru (samo standardni tipovi).

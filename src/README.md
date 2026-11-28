@@ -6,7 +6,7 @@ Opšti opis projekta: [korijenski README](../README.md); objašnjenje modela: [d
 
 | Fajl | Linija | Uloga |
 |---|---|---|
-| `main.cpp` | 626 | Konzolni interfejs: meni `[1] Load heightmap [2] Exit`, pitanja (skala, kiša, oticanje, rub), sažetak, napredak, rezultati; komandna linija (`--input --rain --hours ...`). Nema numerike. |
+| `main.cpp` | 626 | Konzolni interfejs: meni `[1] Odaberi teren na karti [2] Izlaz`, pitanja (kiša, oticanje, rub; skala terena samo iz metapodataka), sažetak, napredak, rezultati, prikaz kroz renderer; komandna linija (`--input --rain --hours ...`). Nema numerike. |
 | `ErosionSimulation.cpp` | 268 | Vremenska petlja: izbor Δt, redoslijed faza u koraku, faze kiša/oticanje, bilansi i završne statistike |
 | `VirtualPipesSolver.cpp` | 233 | Kiša, protoci kroz virtuelne cijevi (Mei 2007) s Manningovim trenjem, ograničenje K, nova dubina i brzina, gubici, CFL |
 | `HydraulicErosion.cpp` | 177 | Kapacitet transporta, erozija/depozicija (double buffer terena), konzervativni transport sedimenta (double buffer), taloženje |
@@ -15,7 +15,7 @@ Opšti opis projekta: [korijenski README](../README.md); objašnjenje modela: [d
 | `Heightmap.cpp` | 46 | Validacija skale, normalizovano → metri (i inverzija) |
 | `HeightmapIO.cpp` | 206 | Čitanje datoteke (UTF-8 putanje), prepoznavanje formata iz sadržaja, stb_image dekodiranje, sivo, 16-bitni izvoz |
 | `ImageWriter.cpp` | 229 | Vlastiti PNG koder (8/16 bita, filteri, CRC32) uz zlib iz stb_image_write; JPEG zapis |
-| `stb_image_impl.cpp` | 25 | Jedina implementacija stb_image (samo PNG i JPEG, bez stdio) |
+| `viewer/ErosionViewer.cpp` | ~330 | Prikaz erodiranog terena kroz OpenGL renderer (scena, panel, boje erozije); `viewer/ErosionViewerStub.cpp` kad je `PRS_WITH_RENDERER=OFF` |
 | `ResultExport.cpp` | 625 | Izvoz: 16-bitne height mape, mapa razlike, hillshade poređenje, mapa dubine vode, `.npy`, CSV, TXT/JSON izvještaj |
 | `ConsoleInput.cpp` | 153 | Parsiranje i validacija konzolnog unosa (testabilno preko `std::istream`) |
 

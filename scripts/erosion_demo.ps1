@@ -92,7 +92,7 @@ try {
         $name = 'demo_' + [IO.Path]::GetFileNameWithoutExtension($m).Substring(0, [Math]::Min(20, [IO.Path]::GetFileNameWithoutExtension($m).Length))
         $outDir = Join-Path 'output' $name
         Step (2 + $i) "Simulacija: $m, $Rain L/m2 za $Hours h"
-        & $exe --input $m --rain $Rain --hours $Hours --out $outDir
+        & $exe --input $m --rain $Rain --hours $Hours --out $outDir --no-render
         Check 'prs_erosion'
         $outDirs += $outDir
     }
