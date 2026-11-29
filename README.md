@@ -254,6 +254,7 @@ prs_erosion --help
 | `--erodible-depth` | debljina erodibilnog sloja [m] (0 = neograničeno) | 5 |
 | `--no-erosion`, `--no-settle` | samo tok vode / bez taloženja preostalog sedimenta na kraju | – |
 | `--courant`, `--max-dt` | Courantov broj, najveći korak [s] | 0.7, 10 |
+| `--max-froude` | gornja granica brzine vode, `\|u\| ≤ Fr·√(g d)` (0 = bez granice); sprječava da tanak sloj vode ("vodopad" u suhu ćeliju) skrati vremenski korak do prekida | 5 |
 | `--out`, `--csv` | izlazni folder, dodatni CSV | `output/<ime>` |
 
 Kodovi izlaza: 0 uspjeh, 1 neispravni argumenti, 2 mapa nije učitana, 3 simulacija prekinuta, 4 greška izvoza.

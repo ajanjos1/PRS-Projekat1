@@ -703,7 +703,8 @@ namespace
             << "  --no-erosion        samo tok vode\n"
             << "  --no-settle         ne taloži preostali suspendovani sediment na kraju\n"
             << "  --courant C         Courantov broj (0, 1]          [zadano " << d.flow.courantNumber << "]\n"
-            << "  --max-dt S          najveći vremenski korak (s)    [zadano " << d.flow.maxTimeStepSeconds << "]\n\n"
+            << "  --max-dt S          najveći vremenski korak (s)    [zadano " << d.flow.maxTimeStepSeconds << "]\n"
+            << "  --max-froude F      granica brzine vode u Froudeovim brojevima, 0 = bez granice [zadano " << d.flow.maxFroudeNumber << "]\n\n"
             << "Izlaz:\n"
             << "  --out FOLDER        izlazni folder                 [zadano output/<ime ulaza>]\n"
             << "  --csv               dodatno upiši erodirane visine kao CSV (17 značajnih cifara)\n"
@@ -740,6 +741,7 @@ namespace
             {"--erodible-depth", &job.config.erosion.erodibleDepthMeters},
             {"--courant", &job.config.flow.courantNumber},
             {"--max-dt", &job.config.flow.maxTimeStepSeconds},
+            {"--max-froude", &job.config.flow.maxFroudeNumber},
         };
         for (std::size_t i = 1; i < args.size(); ++i)
         {

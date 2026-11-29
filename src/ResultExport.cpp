@@ -306,6 +306,7 @@ namespace prs
               << "Manning n:            " << c.flow.manningN << " s/m^(1/3)\n"
               << "Courant number:       " << c.flow.courantNumber << " (dt = C*l / max(2*sqrt(g d) + |u|))\n"
               << "Max time step:        " << c.flow.maxTimeStepSeconds << " s\n"
+              << "Max Froude number:    " << c.flow.maxFroudeNumber << " (|u| <= Fr*sqrt(g d); 0 = off)\n"
               << "Boundary:             " << toString(c.flow.boundary) << "\n"
               << "Infiltration:         " << c.flow.infiltrationMillimetersPerHour << " mm/h\n"
               << "Evaporation:          " << c.flow.evaporationMillimetersPerHour << " mm/h\n"
@@ -412,6 +413,7 @@ namespace prs
                 .num("manningN", c.flow.manningN)
                 .num("courantNumber", c.flow.courantNumber)
                 .num("maxTimeStepSeconds", c.flow.maxTimeStepSeconds)
+                .num("maxFroudeNumber", c.flow.maxFroudeNumber)
                 .str("boundary", toString(c.flow.boundary))
                 .num("infiltrationMillimetersPerHour", c.flow.infiltrationMillimetersPerHour)
                 .num("evaporationMillimetersPerHour", c.flow.evaporationMillimetersPerHour);

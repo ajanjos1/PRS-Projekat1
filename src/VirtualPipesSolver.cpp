@@ -266,6 +266,8 @@ namespace prs
         const double dtOverArea = dt / area;
         const double g = _p.gravity;
         const double minDepth = _p.velocityMinDepth;
+        // (Fr_max · √(g d))² = Fr_max² · g · d; ovdje je množilac uz d (0 = bez ograničenja).
+        const double froudeLimit2 = _p.maxFroudeNumber * _p.maxFroudeNumber * g;
 
         const double* d1 = s.waterBeforeFlow.data();
         const double* fL = s.fluxLeft.data();
@@ -321,6 +323,19 @@ namespace prs
                     const double inv = 1.0 / (l * meanDepth);
                     ui = 0.5 * ((inL - outL) + (outR - inR)) * inv;
                     vi = 0.5 * ((inT - outT) + (outB - inB)) * inv;
+                }
+                if (froudeLimit2 > 0.0)
+                {
+                    // Ograničenje brzine (vidi SimulationConfig::maxFroudeNumber). Dubina = veća od dubine
+                    // prije i poslije koraka, jer ćelija koja se u koraku isprazni ima dubinu 0 "poslije".
+                    const double sp2 = ui * ui + vi * vi;
+                    const double lim2 = froudeLimit2 * std::max(before, after);
+                    if (sp2 > lim2)
+                    {
+                        const double k = std::sqrt(lim2 / sp2);
+                        ui *= k;
+                        vi *= k;
+                    }
                 }
                 u[i] = ui;
                 v[i] = vi;

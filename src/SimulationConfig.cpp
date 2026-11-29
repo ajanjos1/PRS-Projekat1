@@ -36,6 +36,8 @@ namespace prs
             err << "Maksimalni korak mora biti pozitivan. ";
         if (!positive(flow.minTimeStepSeconds) || flow.minTimeStepSeconds > flow.maxTimeStepSeconds)
             err << "Minimalni korak mora biti pozitivan i manji od maksimalnog. ";
+        if (!nonNegative(flow.maxFroudeNumber) || flow.maxFroudeNumber > 1.0e6)
+            err << "Najveći Froudeov broj mora biti u intervalu [0, 1e6] (0 = bez ograničenja). ";
         if (!positive(flow.velocityMinDepth) || !positive(flow.pipeMinDepth))
             err << "Pragovi dubine moraju biti pozitivni. ";
         if (!nonNegative(flow.infiltrationMillimetersPerHour) || !nonNegative(flow.evaporationMillimetersPerHour))

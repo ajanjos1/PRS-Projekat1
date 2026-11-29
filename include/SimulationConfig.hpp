@@ -32,6 +32,14 @@ namespace prs
         double maxTimeStepSeconds = 10.0; // gornja granica koraka [s] (i kad je teren suh)
         double minTimeStepSeconds = 1.0e-4; // ako stabilan korak padne ispod ovoga -> simulacija se prekida
 
+        // Gornja granica brzine u ćeliji kao višekratnik brzine plitkog talasa: |u| ≤ Fr_max · √(g · max(d_prije, d_poslije)).
+        // Brzina se računa kao neto protok / (l · srednja dubina), pa kad se tanak sloj vode u jednom koraku
+        // isprazni (ili ćeliju koja je bila suha napuni tok iz susjeda) ispadne |u| ≈ l/Δt – bez ikakve veze s
+        // fizikom. Ta brzina bi preko CFL uslova skratila sljedeći korak (Δt → 0,7 Δt) i tako u krug sve do
+        // prekida (strmi razgranati tereni, npr. fraktal 1024×1024: 85 000 m/s). Stvarni tokovi u prirodi rijetko
+        // prelaze Fr ≈ 3 – 5; 0 isključuje ograničenje.
+        double maxFroudeNumber = 5.0;
+
         double velocityMinDepth = 1.0e-4; // [m] ispod ove srednje dubine brzina se ne računa (u = v = 0)
         double pipeMinDepth = 1.0e-7;     // [m] cijev s manjom dubinom toka se smatra suhom (protok 0)
 
