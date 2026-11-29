@@ -38,6 +38,8 @@ namespace prs
             err << "Minimalni korak mora biti pozitivan i manji od maksimalnog. ";
         if (!nonNegative(flow.maxFroudeNumber) || flow.maxFroudeNumber > 1.0e6)
             err << "Najveći Froudeov broj mora biti u intervalu [0, 1e6] (0 = bez ograničenja). ";
+        if (!nonNegative(flow.waveDepthCapMeters) || flow.waveDepthCapMeters > 1.0e6)
+            err << "Granica dubine talasa mora biti u intervalu [0, 1e6] m (0 = bez ograničenja). ";
         if (!positive(flow.velocityMinDepth) || !positive(flow.pipeMinDepth))
             err << "Pragovi dubine moraju biti pozitivni. ";
         if (localStepping.blockSize < 4 || localStepping.blockSize > 256 || localStepping.maxLevel < 0 ||

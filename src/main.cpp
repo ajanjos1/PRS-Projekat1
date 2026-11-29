@@ -705,6 +705,7 @@ namespace
             << "  --courant C         Courantov broj (0, 1]          [zadano " << d.flow.courantNumber << "]\n"
             << "  --max-dt S          najveći vremenski korak (s)    [zadano " << d.flow.maxTimeStepSeconds << "]\n"
             << "  --max-froude F      granica brzine vode u Froudeovim brojevima, 0 = bez granice [zadano " << d.flow.maxFroudeNumber << "]\n"
+            << "  --wave-depth-cap H  dubina (m) iznad koje se brzina talasa ne povećava, 0 = bez granice [zadano " << d.flow.waveDepthCapMeters << "]\n"
             << "  --local-dt          PROTOTIP: lokalni vremenski korak po blokovima (voda i sediment se čuvaju)\n"
             << "  --lts-block N       veličina bloka u ćelijama      [zadano " << d.localStepping.blockSize << "]\n"
             << "  --lts-levels K      najveći nivo (korak bloka do 2^K puta finiji) [zadano " << d.localStepping.maxLevel << "]\n\n"
@@ -747,6 +748,7 @@ namespace
             {"--courant", &job.config.flow.courantNumber},
             {"--max-dt", &job.config.flow.maxTimeStepSeconds},
             {"--max-froude", &job.config.flow.maxFroudeNumber},
+            {"--wave-depth-cap", &job.config.flow.waveDepthCapMeters},
             {"--lts-block", &cl.localBlock},
             {"--lts-levels", &cl.localLevels},
         };

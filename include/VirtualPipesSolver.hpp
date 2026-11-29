@@ -25,6 +25,8 @@
 #include "SimulationConfig.hpp"
 #include "SimulationState.hpp"
 
+#include <limits>
+
 namespace prs
 {
     struct WaterStepStats
@@ -68,9 +70,10 @@ namespace prs
         double stableTimeStep(double maxWaveSpeed, double cellSize) const;
 
         // Protok jedne cijevi (javno radi testova). fOld >= 0 je protok iz prethodnog koraka.
+        // depthCap: dubina toka iznad koje se ubrzanje više ne povećava (vidi WaterFlowParameters::waveDepthCapMeters).
         static double pipeOutflow(double fOld, double terrainHere, double surfaceHere, double terrainNeighbor,
                                   double surfaceNeighbor, double gravityDt, double frictionCoefficient,
-                                  double minDepth);
+                                  double minDepth, double depthCap = std::numeric_limits<double>::infinity());
 
     private:
         WaterFlowParameters _p;

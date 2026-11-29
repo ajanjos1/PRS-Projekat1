@@ -40,6 +40,13 @@ namespace prs
         // prelaze Fr ≈ 3 – 5; 0 isključuje ograničenje.
         double maxFroudeNumber = 5.0;
 
+        // Gornja granica dubine koja ulazi u brzinu gravitacionog talasa: ubrzanje u cijevi je Δt · g · min(h, H) · Δη
+        // i CFL koristi 2·√(g · min(d, H)). Duboka jezera (12 – 43 m na testnim terenima) inače drže korak cijele
+        // mape na 0,2 – 0,4 s zbog talasa po jezeru koji ne utiču na eroziju (voda u jezeru miruje). Mjereno na 5
+        // terena: korak 1,1 – 1,9 puta veći, promjena erodiranog terena 0,1 – 3 % RMS (isto kao greška Δt
+        // zbog Courantovog broja 0,7). Podrazumijevano 4 m; 0 isključuje ograničenje (izvorni Mei model).
+        double waveDepthCapMeters = 4.0;
+
         double velocityMinDepth = 1.0e-4; // [m] ispod ove srednje dubine brzina se ne računa (u = v = 0)
         double pipeMinDepth = 1.0e-7;     // [m] cijev s manjom dubinom toka se smatra suhom (protok 0)
 

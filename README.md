@@ -254,6 +254,7 @@ prs_erosion --help
 | `--erodible-depth` | debljina erodibilnog sloja [m] (0 = neograničeno) | 5 |
 | `--no-erosion`, `--no-settle` | samo tok vode / bez taloženja preostalog sedimenta na kraju | – |
 | `--courant`, `--max-dt` | Courantov broj, najveći korak [s] | 0.7, 10 |
+| `--wave-depth-cap` | dubina [m] iznad koje se brzina gravitacionog talasa ne povećava (`min(d, H)` u ubrzanju cijevi i u CFL uslovu); duboka jezera inače drže korak cijele mape na 0,2 – 0,4 s. 0 = izvorni model | 4 |
 | `--max-froude` | gornja granica brzine vode, `\|u\| ≤ Fr·√(g d)` (0 = bez granice); sprječava da tanak sloj vode ("vodopad" u suhu ćeliju) skrati vremenski korak do prekida | 5 |
 | `--out`, `--csv` | izlazni folder, dodatni CSV | `output/<ime>` |
 

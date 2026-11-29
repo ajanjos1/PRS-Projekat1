@@ -328,3 +328,54 @@ PRS_TEST("Water", neispravan_Froudeov_broj_se_odbija)
     cfg.flow.maxFroudeNumber = std::numeric_limits<double>::quiet_NaN();
     CHECK(!cfg.validate().empty());
 }
+
+PRS_TEST("Water", ubrzanje_cijevi_je_ogranicheno_dubinom_talasa)
+{
+    const double gDt = 9.81 * 0.5;
+    const double inf = std::numeric_limits<double>::infinity();
+    // Duboka voda (10,5 m iznad dna), Δη = 0,5 m: s granicom 4 m ubrzanje je kao da je dubina 4 m.
+    const double deepFree = VirtualPipesSolver::pipeOutflow(0.0, 0.0, 10.5, 0.0, 10.0, gDt, 0.0, 1e-7, inf);
+    const double deepCapped = VirtualPipesSolver::pipeOutflow(0.0, 0.0, 10.5, 0.0, 10.0, gDt, 0.0, 1e-7, 4.0);
+    CHECK_NEAR(deepFree, gDt * 10.5 * 0.5, 1e-12);
+    CHECK_NEAR(deepCapped, gDt * 4.0 * 0.5, 1e-12);
+    // Plitka voda (2 m) je ispod granice: ista vrijednost sa i bez granice.
+    const double shallowFree = VirtualPipesSolver::pipeOutflow(0.0, 0.0, 2.5, 0.0, 2.0, gDt, 0.0, 1e-7, inf);
+    const double shallowCapped = VirtualPipesSolver::pipeOutflow(0.0, 0.0, 2.5, 0.0, 2.0, gDt, 0.0, 1e-7, 4.0);
+    CHECK_NEAR(shallowFree, shallowCapped, 1e-15);
+}
+
+PRS_TEST("Water", ograniceni_talas_u_dubokoj_vodi_daje_veci_korak_a_isti_bilans)
+{
+    // Strm hrapav teren s dubokim barama: bez ograničenja bara od nekoliko metara određuje korak cijele mape.
+    Heightmap map = roughTerrain(48, 48, 150.0, 10.0);
+    SimulationConfig cfg;
+    cfg.rainfall.totalMillimeters = 300.0;
+    cfg.rainfall.durationHours = 0.5;
+    cfg.runoffHours = 0.1;
+    cfg.flow.waveDepthCapMeters = 0.0;
+    ErosionSimulation free(map, cfg);
+    free.run();
+    cfg.flow.waveDepthCapMeters = 2.0;
+    ErosionSimulation capped(map, cfg);
+    capped.run();
+    const SimulationStatistics& a = free.statistics();
+    const SimulationStatistics& b = capped.statistics();
+    double rms = 0.0, change = 0.0;
+    for (std::size_t i = 0; i < map.elevation.size(); ++i)
+    {
+        const double dz = capped.state().terrain[i] - free.state().terrain[i];
+        rms += dz * dz;
+        const double c = free.state().terrain[i] - map.elevation[i];
+        change += c * c;
+    }
+    const double relDiff = std::sqrt(rms / std::max(change, 1e-30));
+    note("najveća dubina " + fmt(a.peakWaterDepth) + " m; koraka bez granice " + std::to_string(a.steps) +
+         ", sa granicom 2 m " + std::to_string(b.steps) + "; razlika erodiranog terena " + fmt(100.0 * relDiff, 3) +
+         " % RMS promjene");
+    CHECK(!a.aborted && !b.aborted);
+    CHECK(a.peakWaterDepth > 4.0); // scenarij zaista ima duboke bare
+    CHECK(static_cast<double>(b.steps) < 0.85 * static_cast<double>(a.steps));
+    CHECK_LE(std::abs(b.waterBalanceRelativeError()), 1e-9);
+    CHECK_LE(std::abs(b.materialBalanceRelativeError()), 1e-9);
+    CHECK_LE(relDiff, 0.25); // ograničenje je aproksimacija modela, ne smije bitno mijenjati eroziju
+}

@@ -27,7 +27,7 @@ namespace prs
 
     double VirtualPipesSolver::pipeOutflow(double fOld, double terrainHere, double surfaceHere,
                                            double terrainNeighbor, double surfaceNeighbor, double gravityDt,
-                                           double frictionCoefficient, double minDepth)
+                                           double frictionCoefficient, double minDepth, double depthCap)
     {
         const double surfaceDifference = surfaceHere - surfaceNeighbor; // Δη
         if (fOld <= 0.0 && surfaceDifference <= 0.0)
@@ -39,7 +39,7 @@ namespace prs
             return 0.0;
 
         // Ubrzanje zbog razlike hidrostatičkog pritiska:  Δf = Δt · g · (l · h_f) · Δη / l
-        double f = fOld + gravityDt * flowDepth * surfaceDifference;
+        double f = fOld + gravityDt * std::min(flowDepth, depthCap) * surfaceDifference;
         if (f <= 0.0)
             return 0.0; // cijev vodi samo VAN ćelije (izlazni protok nije negativan)
 
@@ -77,14 +77,15 @@ namespace prs
         // Jedina pažnja: kubni korijen traži pozitivan broj, pa se dubina toka prvo ograniči odozdo na
         // minDepth (> 0). Tamo gdje je dubina manja od toga rezultat se ionako odbacuje izborom na kraju.
         inline double pipeOutflowBezGrananja(double fOld, double bHere, double etaHere, double bNb, double etaNb,
-                                             double gravityDt, double frictionCoefficient, double minDepth)
+                                             double gravityDt, double frictionCoefficient, double minDepth,
+                                             double depthCap)
         {
             const double dEta = etaHere - etaNb;                                        // Δη
             const double h = std::max(etaHere, etaNb) - std::max(bHere, bNb);           // dubina toka
             const double hs = std::max(h, minDepth);                                    // sigurna za kubni korijen
             const double h73 = hs * hs * cubeRootPositive(hs);                          // h^(7/3)
 
-            const double f0 = fOld + gravityDt * h * dEta;
+            const double f0 = fOld + gravityDt * std::min(h, depthCap) * dEta;
             const double fTrenje = f0 * h73 / (h73 + frictionCoefficient * fOld);       // jedno dijeljenje
             const double f = (frictionCoefficient > 0.0 && fOld > 0.0) ? fTrenje : f0;
 
@@ -102,6 +103,7 @@ namespace prs
         const double gravityDt = _p.gravity * dt;
         const double friction = gravityDt * _p.manningN * _p.manningN / s.cellSize;
         const double minDepth = _p.pipeMinDepth;
+        const double depthCap = (_p.waveDepthCapMeters > 0.0) ? _p.waveDepthCapMeters : std::numeric_limits<double>::infinity();
         const bool open = _p.boundary == BoundaryCondition::Open;
 
         const double* b = s.terrain.data();
@@ -115,7 +117,7 @@ namespace prs
         // Susjed izvan mreže kod otvorenog ruba: isto dno kao ćelija, bez vode (slobodan izliv).
         // Kod zatvorenog ruba cijev ne postoji (zid) -> protok 0.
         auto boundaryPipe = [&](double fOld, double bi, double etai) {
-            return open ? pipeOutflow(fOld, bi, etai, bi, bi, gravityDt, friction, minDepth) : 0.0;
+            return open ? pipeOutflow(fOld, bi, etai, bi, bi, gravityDt, friction, minDepth, depthCap) : 0.0;
         };
 
         // Jedna ćelija SA provjerama ruba. Poslije razdvajanja petlje poziva se samo za ćelije na rubu
@@ -134,16 +136,16 @@ namespace prs
                 const double etai = bi + di; // visina vodene površine η = b + d
 
                 const double left = (x > 0)
-                    ? pipeOutflow(fL[i], bi, etai, b[i - 1], b[i - 1] + d[i - 1], gravityDt, friction, minDepth)
+                    ? pipeOutflow(fL[i], bi, etai, b[i - 1], b[i - 1] + d[i - 1], gravityDt, friction, minDepth, depthCap)
                     : boundaryPipe(fL[i], bi, etai);
                 const double right = (x < W - 1)
-                    ? pipeOutflow(fR[i], bi, etai, b[i + 1], b[i + 1] + d[i + 1], gravityDt, friction, minDepth)
+                    ? pipeOutflow(fR[i], bi, etai, b[i + 1], b[i + 1] + d[i + 1], gravityDt, friction, minDepth, depthCap)
                     : boundaryPipe(fR[i], bi, etai);
                 const double top = (y > 0)
-                    ? pipeOutflow(fT[i], bi, etai, b[i - W], b[i - W] + d[i - W], gravityDt, friction, minDepth)
+                    ? pipeOutflow(fT[i], bi, etai, b[i - W], b[i - W] + d[i - W], gravityDt, friction, minDepth, depthCap)
                     : boundaryPipe(fT[i], bi, etai);
                 const double bottom = (y < H - 1)
-                    ? pipeOutflow(fB[i], bi, etai, b[i + W], b[i + W] + d[i + W], gravityDt, friction, minDepth)
+                    ? pipeOutflow(fB[i], bi, etai, b[i + W], b[i + W] + d[i + W], gravityDt, friction, minDepth, depthCap)
                     : boundaryPipe(fB[i], bi, etai);
 
                 // Mei 2007, jed. 4: odljev u koraku ne smije biti veći od vode u ćeliji.
@@ -227,13 +229,13 @@ namespace prs
                 const double etai = bi + di;
 
                 const double left = pipeOutflowBezGrananja(fL[i], bi, etai, b[i - 1], b[i - 1] + d[i - 1],
-                                                           gravityDt, friction, minDepth);
+                                                           gravityDt, friction, minDepth, depthCap);
                 const double right = pipeOutflowBezGrananja(fR[i], bi, etai, b[i + 1], b[i + 1] + d[i + 1],
-                                                            gravityDt, friction, minDepth);
+                                                            gravityDt, friction, minDepth, depthCap);
                 const double top = pipeOutflowBezGrananja(fT[i], bi, etai, b[i - W], b[i - W] + d[i - W],
-                                                          gravityDt, friction, minDepth);
+                                                          gravityDt, friction, minDepth, depthCap);
                 const double bottom = pipeOutflowBezGrananja(fB[i], bi, etai, b[i + W], b[i + W] + d[i + W],
-                                                             gravityDt, friction, minDepth);
+                                                             gravityDt, friction, minDepth, depthCap);
 
                 const double outVolume = (left + right + top + bottom) * dt;
                 const double waterVolume = di * area;
@@ -268,6 +270,7 @@ namespace prs
         const double minDepth = _p.velocityMinDepth;
         // (Fr_max · √(g d))² = Fr_max² · g · d; ovdje je množilac uz d (0 = bez ograničenja).
         const double froudeLimit2 = _p.maxFroudeNumber * _p.maxFroudeNumber * g;
+        const double waveDepthCap = (_p.waveDepthCapMeters > 0.0) ? _p.waveDepthCapMeters : std::numeric_limits<double>::infinity();
 
         const double* d1 = s.waterBeforeFlow.data();
         const double* fL = s.fluxLeft.data();
@@ -345,7 +348,8 @@ namespace prs
                 // cijevi između dvije ćelije aktivne, neto protok se mijenja dvostruko brže nego u standardnoj
                 // šemi. Von Neumannova analiza (2D, "šahovski" mod) tada daje Δt ≤ l / (2 √(g d)) umjesto
                 // l / √(2 g d); bez ovog faktora duboke bare (d > ~1 m) počnu numerički oscilovati.
-                const double wave = 2.0 * std::sqrt(g * after) + std::max(std::abs(ui), std::abs(vi));
+                // Dubina je ograničena na waveDepthCapMeters, isto kao h u ubrzanju cijevi (computeOutflowFlux).
+                const double wave = 2.0 * std::sqrt(g * std::min(after, waveDepthCap)) + std::max(std::abs(ui), std::abs(vi));
                 maxWave = std::max(maxWave, wave);
                 maxSpeed2 = std::max(maxSpeed2, ui * ui + vi * vi); // kvadrat; korijen na kraju
                 maxDepth = std::max(maxDepth, after);

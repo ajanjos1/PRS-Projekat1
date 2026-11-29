@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -20,13 +21,13 @@ namespace prs
         // Ista formula kao VirtualPipesSolver::pipeOutflow (Mei 2007 + poluimplicitno Manningovo trenje), bez
         // grananja. Kopija je namjerna: prototip ne mijenja postojeći solver.
         inline double pipe(double fOld, double bHere, double etaHere, double bNb, double etaNb, double gravityDt,
-                           double frictionCoefficient, double minDepth)
+                           double frictionCoefficient, double minDepth, double depthCap)
         {
             const double dEta = etaHere - etaNb;
             const double h = std::max(etaHere, etaNb) - std::max(bHere, bNb);
             const double hs = std::max(h, minDepth);
             const double h73 = hs * hs * cubeRootPositive(hs);
-            const double f0 = fOld + gravityDt * h * dEta;
+            const double f0 = fOld + gravityDt * std::min(h, depthCap) * dEta;
             const double fTrenje = f0 * h73 / (h73 + frictionCoefficient * fOld);
             const double f = (frictionCoefficient > 0.0 && fOld > 0.0) ? fTrenje : f0;
             const bool vrijedi = (fOld > 0.0 || dEta > 0.0) && (h > minDepth) && (f0 > 0.0);
@@ -319,6 +320,7 @@ namespace prs
                 const double gravityDt = g * dtb;
                 const double friction = gravityDt * fp.manningN * fp.manningN / l;
                 const double minDepth = fp.pipeMinDepth;
+                const double depthCap = (fp.waveDepthCapMeters > 0.0) ? fp.waveDepthCapMeters : std::numeric_limits<double>::infinity();
                 const bool cL = _coarser[static_cast<std::size_t>(4 * b + 0)] != 0;
                 const bool cR = _coarser[static_cast<std::size_t>(4 * b + 1)] != 0;
                 const bool cT = _coarser[static_cast<std::size_t>(4 * b + 2)] != 0;
@@ -337,8 +339,8 @@ namespace prs
                         const double bi = terrain[i];
                         const double etai = bi + di;
                         const auto nbPipe = [&](double fOld, bool inside, std::size_t j) {
-                            return inside ? pipe(fOld, bi, etai, terrain[j], terrain[j] + d[j], gravityDt, friction, minDepth)
-                                          : (open ? pipe(fOld, bi, etai, bi, bi, gravityDt, friction, minDepth) : 0.0);
+                            return inside ? pipe(fOld, bi, etai, terrain[j], terrain[j] + d[j], gravityDt, friction, minDepth, depthCap)
+                                          : (open ? pipe(fOld, bi, etai, bi, bi, gravityDt, friction, minDepth, depthCap) : 0.0);
                         };
                         const double left = nbPipe(fL[i], x > 0, i - 1);
                         const double right = nbPipe(fR[i], x < W - 1, i + 1);
@@ -371,6 +373,7 @@ namespace prs
                 const double dtb = stepOf(b);
                 const double minDepthV = fp.velocityMinDepth;
                 const double froudeLimit2 = fp.maxFroudeNumber * fp.maxFroudeNumber * g;
+                const double waveCap = (fp.waveDepthCapMeters > 0.0) ? fp.waveDepthCapMeters : std::numeric_limits<double>::infinity();
                 const bool fnL = _finer[static_cast<std::size_t>(4 * b + 0)] != 0;
                 const bool fnR = _finer[static_cast<std::size_t>(4 * b + 1)] != 0;
                 const bool fnT = _finer[static_cast<std::size_t>(4 * b + 2)] != 0;
@@ -424,7 +427,7 @@ namespace prs
                         }
                         u[i] = ui;
                         v[i] = vi;
-                        const double wave = 2.0 * std::sqrt(g * after) + std::max(std::abs(ui), std::abs(vi));
+                        const double wave = 2.0 * std::sqrt(g * std::min(after, waveCap)) + std::max(std::abs(ui), std::abs(vi));
                         blockWave = std::max(blockWave, wave);
                         maxSpeed2 = std::max(maxSpeed2, ui * ui + vi * vi);
                         maxDepth = std::max(maxDepth, after);

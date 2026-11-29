@@ -307,6 +307,7 @@ namespace prs
               << "Courant number:       " << c.flow.courantNumber << " (dt = C*l / max(2*sqrt(g d) + |u|))\n"
               << "Max time step:        " << c.flow.maxTimeStepSeconds << " s\n"
               << "Max Froude number:    " << c.flow.maxFroudeNumber << " (|u| <= Fr*sqrt(g d); 0 = off)\n"
+              << "Wave depth cap:       " << c.flow.waveDepthCapMeters << " m (pipe acceleration and CFL use min(d, cap); 0 = off)\n"
               << "Boundary:             " << toString(c.flow.boundary) << "\n"
               << "Infiltration:         " << c.flow.infiltrationMillimetersPerHour << " mm/h\n"
               << "Evaporation:          " << c.flow.evaporationMillimetersPerHour << " mm/h\n"
@@ -415,6 +416,7 @@ namespace prs
                 .num("courantNumber", c.flow.courantNumber)
                 .num("maxTimeStepSeconds", c.flow.maxTimeStepSeconds)
                 .num("maxFroudeNumber", c.flow.maxFroudeNumber)
+                .num("waveDepthCapMeters", c.flow.waveDepthCapMeters)
                 .str("boundary", toString(c.flow.boundary))
                 .num("infiltrationMillimetersPerHour", c.flow.infiltrationMillimetersPerHour)
                 .num("evaporationMillimetersPerHour", c.flow.evaporationMillimetersPerHour);
