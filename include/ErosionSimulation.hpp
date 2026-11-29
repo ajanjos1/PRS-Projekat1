@@ -15,12 +15,14 @@
 
 #include "Heightmap.hpp"
 #include "HydraulicErosion.hpp"
+#include "LocalTimeStepper.hpp"
 #include "SimulationConfig.hpp"
 #include "SimulationState.hpp"
 #include "VirtualPipesSolver.hpp"
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 
 namespace prs
@@ -45,6 +47,11 @@ namespace prs
     {
         // ---- vrijeme
         std::int64_t steps = 0;
+        // Broj ažuriranja ćelija (jedan globalni korak = sve ćelije). Mjera posla, nezavisna od brzine računara.
+        std::int64_t cellUpdates = 0;
+        bool localTimeStepping = false;
+        std::int64_t localSubSteps = 0;       // zbir podkoraka najfinijeg nivoa po superkoracima
+        std::int64_t localLevelViolations = 0; // blokovi čiji je CFL korak pao ispod pola korištenog
         double simulatedSeconds = 0.0;
         double minTimeStep = 0.0, maxTimeStep = 0.0, meanTimeStep = 0.0; // [s]
         double wallSeconds = 0.0;                                         // vrijeme izvršavanja [s]
@@ -122,6 +129,7 @@ namespace prs
 
     private:
         void updateFinalStatistics();
+        double stepLocal(double remaining, double phaseEnd);
 
         SimulationConfig _config;
         VirtualPipesSolver _pipes;
@@ -129,6 +137,7 @@ namespace prs
         SimulationState _state;
         Grid2D<double> _initialTerrain;
         SimulationStatistics _stats;
+        std::unique_ptr<LocalTimeStepper> _local; // samo kad je uključen lokalni vremenski korak
 
         double _time = 0.0;
         double _lastWaveSpeed = 0.0;

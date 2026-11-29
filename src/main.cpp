@@ -704,7 +704,10 @@ namespace
             << "  --no-settle         ne taloži preostali suspendovani sediment na kraju\n"
             << "  --courant C         Courantov broj (0, 1]          [zadano " << d.flow.courantNumber << "]\n"
             << "  --max-dt S          najveći vremenski korak (s)    [zadano " << d.flow.maxTimeStepSeconds << "]\n"
-            << "  --max-froude F      granica brzine vode u Froudeovim brojevima, 0 = bez granice [zadano " << d.flow.maxFroudeNumber << "]\n\n"
+            << "  --max-froude F      granica brzine vode u Froudeovim brojevima, 0 = bez granice [zadano " << d.flow.maxFroudeNumber << "]\n"
+            << "  --local-dt          PROTOTIP: lokalni vremenski korak po blokovima (voda i sediment se čuvaju)\n"
+            << "  --lts-block N       veličina bloka u ćelijama      [zadano " << d.localStepping.blockSize << "]\n"
+            << "  --lts-levels K      najveći nivo (korak bloka do 2^K puta finiji) [zadano " << d.localStepping.maxLevel << "]\n\n"
             << "Izlaz:\n"
             << "  --out FOLDER        izlazni folder                 [zadano output/<ime ulaza>]\n"
             << "  --csv               dodatno upiši erodirane visine kao CSV (17 značajnih cifara)\n"
@@ -720,6 +723,8 @@ namespace
         bool version = false;
         bool rainGiven = false;
         bool hoursGiven = false;
+        double localBlock = 16.0;  // --lts-block (cijeli broj)
+        double localLevels = 6.0;  // --lts-levels (cijeli broj)
     };
 
     // Vraća poruku greške ili prazan string.
@@ -742,6 +747,8 @@ namespace
             {"--courant", &job.config.flow.courantNumber},
             {"--max-dt", &job.config.flow.maxTimeStepSeconds},
             {"--max-froude", &job.config.flow.maxFroudeNumber},
+            {"--lts-block", &cl.localBlock},
+            {"--lts-levels", &cl.localLevels},
         };
         for (std::size_t i = 1; i < args.size(); ++i)
         {
@@ -761,6 +768,8 @@ namespace
                 return "Opcija " + a + " više ne postoji: skala terena dolazi iz metapodataka birača terena (<ime>.terrain.json).";
             else if (a == "--csv")
                 job.writeCsv = true;
+            else if (a == "--local-dt")
+                job.config.localStepping.enabled = true;
             else if (a == "--no-erosion")
                 job.config.erosion.enabled = false;
             else if (a == "--no-settle")
@@ -798,6 +807,8 @@ namespace
             else
                 return "Nepoznata opcija: " + a + " (pogledajte --help)";
         }
+        job.config.localStepping.blockSize = static_cast<int>(std::lround(cl.localBlock));
+        job.config.localStepping.maxLevel = static_cast<int>(std::lround(cl.localLevels));
         return {};
     }
 

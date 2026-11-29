@@ -320,7 +320,8 @@ namespace prs
               << "Settle at end:        " << (c.erosion.settleSuspendedSedimentAtEnd ? "yes" : "no") << "\n\n";
 
             r << "[NUMERICS]\n"
-              << "Time steps:           " << st.steps << "\n"
+              << "Time steps:           " << st.steps << (st.localTimeStepping ? " (supersteps, local time stepping)" : "") << "\n"
+              << "Cell updates:         " << st.cellUpdates << "\n"
               << "dt min/mean/max:      " << fmt(st.minTimeStep) << " / " << fmt(st.meanTimeStep) << " / "
               << fmt(st.maxTimeStep) << " s\n"
               << "Simulated time:       " << duration(st.simulatedSeconds) << "\n"
@@ -426,6 +427,10 @@ namespace prs
                 .num("erodibleDepthMeters", c.erosion.erodibleDepthMeters)
                 .boolean("settleSuspendedSedimentAtEnd", c.erosion.settleSuspendedSedimentAtEnd);
             numerics.integer("steps", st.steps)
+                .integer("cellUpdates", st.cellUpdates)
+                .boolean("localTimeStepping", st.localTimeStepping)
+                .integer("localSubSteps", st.localSubSteps)
+                .integer("localLevelViolations", st.localLevelViolations)
                 .num("minTimeStep", st.minTimeStep)
                 .num("meanTimeStep", st.meanTimeStep)
                 .num("maxTimeStep", st.maxTimeStep)

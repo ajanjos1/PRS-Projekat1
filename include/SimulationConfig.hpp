@@ -72,12 +72,21 @@ namespace prs
         bool settleSuspendedSedimentAtEnd = true;
     };
 
+    // PROTOTIP (vidi LocalTimeStepper.hpp): lokalni vremenski korak po blokovima umjesto jednog globalnog Δt.
+    struct LocalSteppingParameters
+    {
+        bool enabled = false;
+        int blockSize = 16; // ćelija po strani bloka
+        int maxLevel = 6;   // najveći nivo ℓ (korak bloka = 2^ℓ · δ)
+    };
+
     struct SimulationConfig
     {
         RainfallEvent rainfall;
         double runoffHours = 0.0; // period oticanja NAKON kiše (bez padavina) [h] – zaseban parametar
         WaterFlowParameters flow;
         ErosionParameters erosion;
+        LocalSteppingParameters localStepping;
 
         double rainSeconds() const { return rainfall.durationSeconds(); }
         double runoffSeconds() const { return runoffHours * RainfallEvent::kSecondsPerHour; }

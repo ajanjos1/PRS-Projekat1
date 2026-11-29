@@ -55,6 +55,11 @@ namespace prs
 
         _lastTimeStep = config.flow.maxTimeStepSeconds;
         _stats.initialWaterVolume = totalWaterVolume(); // 0: simulacija počinje sa suhim terenom
+        if (config.localStepping.enabled)
+        {
+            _local = std::make_unique<LocalTimeStepper>(_config, _state);
+            _stats.localTimeStepping = true;
+        }
     }
 
     bool ErosionSimulation::finished() const
@@ -80,6 +85,10 @@ namespace prs
             // taloženje eventualnog suspendovanog sedimenta, čiji je izraz (1 − e^(−Kd·Δt)) tačan za bilo
             // koji Δt – zato se ostatak faze može preći u jednom koraku.
             dt = remaining;
+        }
+        else if (_local)
+        {
+            return stepLocal(remaining, phaseEnd);
         }
         else
         {
@@ -134,6 +143,7 @@ namespace prs
 
         _time = (dt == remaining) ? phaseEnd : _time + dt;
         _stats.steps += 1;
+        _stats.cellUpdates += static_cast<std::int64_t>(_state.cellCount());
         _sumTimeSteps += dt;
         if (_stats.steps == 1)
             _stats.minTimeStep = _stats.maxTimeStep = dt;
@@ -145,6 +155,49 @@ namespace prs
             _stats.maxTimeStep = std::max(_stats.maxTimeStep, dt);
         }
         return dt;
+    }
+
+    // PROTOTIP: jedan superkorak lokalnog vremenskog koraka (vidi LocalTimeStepper.hpp).
+    double ErosionSimulation::stepLocal(double remaining, double phaseEnd)
+    {
+        const LocalStepResult r = _local->superstep(_time, remaining);
+        if (r.aborted)
+        {
+            _stats.aborted = true;
+            _stats.abortReason = "Stabilan vremenski korak je pao ispod minimalnog (" +
+                                 std::to_string(_config.flow.minTimeStepSeconds) +
+                                 " s) – numericka nestabilnost ili ekstremni parametri.";
+            return 0.0;
+        }
+        _stats.rainVolume += r.rainVolume;
+        _stats.boundaryWaterOutflow += r.boundaryWaterOutflow;
+        _stats.negativeDepthCorrection += r.negativeDepthCorrection;
+        _stats.peakWaterDepth = std::max(_stats.peakWaterDepth, r.maxDepth);
+        _stats.peakSpeed = std::max(_stats.peakSpeed, r.maxSpeed);
+        _stats.grossErodedVolume += r.erodedVolume;
+        _stats.grossDepositedVolume += r.depositedVolume;
+        _stats.sedimentBoundaryOutflow += r.sedimentBoundaryOutflow;
+        _stats.sedimentNegativeCorrection += r.sedimentNegativeCorrection;
+        _stats.infiltratedVolume += r.infiltratedVolume;
+        _stats.evaporatedVolume += r.evaporatedVolume;
+        _stats.cellUpdates += r.cellUpdates;
+        _stats.localSubSteps += r.subSteps;
+        _stats.localLevelViolations += r.levelViolations;
+
+        _waterPresent = r.maxDepth > 0.0 && r.waterRemains;
+        _lastTimeStep = std::max(r.duration, _config.flow.minTimeStepSeconds);
+        _time = (r.duration == remaining) ? phaseEnd : _time + r.duration;
+        _stats.steps += 1;
+        _sumTimeSteps += r.duration;
+        if (_stats.steps == 1)
+            _stats.minTimeStep = _stats.maxTimeStep = r.finestStep;
+        else
+        {
+            if (r.duration != remaining)
+                _stats.minTimeStep = std::min(_stats.minTimeStep, r.finestStep);
+            _stats.maxTimeStep = std::max(_stats.maxTimeStep, r.duration);
+        }
+        return r.duration;
     }
 
     const SimulationStatistics& ErosionSimulation::run(const ProgressCallback& progress, int reportCount,

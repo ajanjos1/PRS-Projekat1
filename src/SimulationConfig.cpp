@@ -40,6 +40,9 @@ namespace prs
             err << "Najveći Froudeov broj mora biti u intervalu [0, 1e6] (0 = bez ograničenja). ";
         if (!positive(flow.velocityMinDepth) || !positive(flow.pipeMinDepth))
             err << "Pragovi dubine moraju biti pozitivni. ";
+        if (localStepping.blockSize < 4 || localStepping.blockSize > 256 || localStepping.maxLevel < 0 ||
+            localStepping.maxLevel > 12)
+            err << "Lokalni korak: blok mora biti u [4, 256], najveći nivo u [0, 12]. ";
         if (!nonNegative(flow.infiltrationMillimetersPerHour) || !nonNegative(flow.evaporationMillimetersPerHour))
             err << "Infiltracija i isparavanje ne mogu biti negativni. ";
 

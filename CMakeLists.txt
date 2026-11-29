@@ -42,6 +42,7 @@ add_library(prs_erosion_core STATIC
   src/VirtualPipesSolver.cpp
   src/HydraulicErosion.cpp
   src/ErosionSimulation.cpp
+  src/LocalTimeStepper.cpp
   src/HeightmapIO.cpp
   src/ImageWriter.cpp
   src/ResultExport.cpp
@@ -165,6 +166,7 @@ if(PRS_BUILD_TESTS)
     tests/WaterConservationTests.cpp
     tests/ErosionTests.cpp
     tests/ScenarioTests.cpp
+    tests/LocalSteppingTests.cpp
     tests/TerrainMetadataTests.cpp
     tests/TerrainReceiverTests.cpp
   )
