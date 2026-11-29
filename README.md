@@ -256,6 +256,8 @@ prs_erosion --help
 | `--courant`, `--max-dt` | Courantov broj, najveći korak [s] | 0.7, 10 |
 | `--wave-depth-cap` | dubina [m] iznad koje se brzina gravitacionog talasa ne povećava (`min(d, H)` u ubrzanju cijevi i u CFL uslovu); duboka jezera inače drže korak cijele mape na 0,2 – 0,4 s. 0 = izvorni model | 4 |
 | `--max-froude` | gornja granica brzine vode, `\|u\| ≤ Fr·√(g d)` (0 = bez granice); sprječava da tanak sloj vode ("vodopad" u suhu ćeliju) skrati vremenski korak do prekida | 5 |
+| `--local-dt` | **eksperimentalno**: lokalni (blokovski) vremenski korak, vidi odjeljak 11.1; u mjerenjima nije brži pri jednakoj tačnosti | isključeno |
+| `--lts-block`, `--lts-levels` | veličina bloka [ćelija] i najveći nivo (korak bloka je 2^nivo · najmanji korak) za `--local-dt` | 16, 6 |
 | `--out`, `--csv` | izlazni folder, dodatni CSV | `output/<ime>` |
 
 Kodovi izlaza: 0 uspjeh, 1 neispravni argumenti, 2 mapa nije učitana, 3 simulacija prekinuta, 4 greška izvoza.
@@ -385,7 +387,7 @@ python scripts/visualize_results.py output/planina --save output/planina/figure.
 Assimp i ImGui (zahtijeva CMake ≥ 3.26 i internet; na Linuxu i `libgl-dev` te X11 razvojne pakete). Shaderi renderera se
 kopiraju u `<folder programa>/renderer/`. Za lokalni klon: `-DPRS_RENDERER_SOURCE_DIR=C:/put/do/opengl-forward-renderer-erosion`.
 Bez renderera: `-DPRS_WITH_RENDERER=OFF`.
-| Zastavice | C++20; MSVC `/W4 /EHsc /utf-8 /permissive-`; GCC/Clang `-Wall -Wextra -Wpedantic`; Release optimizacija (`/O2`, `-O3`). **Bez** `/openmp`, `-fopenmp`, `/arch:AVX2`, `-mavx2` |
+| Zastavice | C++20; MSVC `/W4 /EHsc /utf-8 /permissive-`; GCC/Clang `-Wall -Wextra -Wpedantic`; Release optimizacija (`/O2`, `-O3`); OpenMP (`/openmp`, `-fopenmp`) ako je `PRS_ENABLE_OPENMP=ON` (zadano). **Bez** `/arch:AVX2`, `-mavx2` (mjerenjem nije bilo dobitka: petlje su ograničene dijeljenjem, ne širinom vektora) |
 
 **Šta je stvarno provjereno:**
 - Linux (Intel Xeon 2.1 GHz, 2 vCPU): čist build od nule sa **GCC 13.3 + CMake 3.28** bez ijednog upozorenja,
@@ -477,6 +479,45 @@ Iz toga: 1024 px na istom području ≈ 10 min, 2048 px ≈ 80 min po satu kiše
 motivacija za naredne faze (OpenMP, GPU): sve petlje po ćelijama su nezavisne unutar faze (vidi dokumentaciju,
 odjeljak 13).
 
+### 11.1 Ubrzanje: OpenMP i manji broj koraka
+
+Vrijeme je ~ ćelije × koraci, pa se ubrzava na dva načina: **brži korak** (OpenMP po ćelijama, bit-identičan rezultat za bilo koji
+broj niti) i **manje koraka** (dva ograničenja koja sprječavaju da jedna ćelija diktira vremenski korak cijele mape).
+
+| Mjera | Šta radi | Opcija (zadano) |
+|---|---|---|
+| OpenMP | petlje po ćelijama na svim jezgrama; mreže < 16384 ćelija ostaju serijske | `OMP_NUM_THREADS`, `-DPRS_ENABLE_OPENMP` |
+| Froudeov limit | `\|u\| ≤ Fr·√(g d)`; tanak sloj vode na strmini je davao brzinu ~ l/Δt pa je Δt kolabirao do prekida (`minDt` 1e-4 s) | `--max-froude 5` |
+| Ograničenje dubine talasa | u brzini gravitacionog talasa i ubrzanju cijevi koristi se `min(d, 4 m)`; duboka jezera (20–40 m) inače drže Δt na 0,2–0,3 s za cijelu mapu | `--wave-depth-cap 4` |
+
+Izmjereno (Linux VM, 4 niti, 100 L/m², zatvoren rub; "prije" = serijski `main`, "paralelno" = samo OpenMP bez ograničenja,
+"sada" = ova verzija; "paralelno" i "sada" mjereni naizmjenično na istoj mašini, ±15 % šum):
+
+| teren | prije, 1 nit | paralelno, 4 niti | sada, 4 niti | koraka paralelno → sada |
+|---|---|---|---|---|
+| ravnica_640, 1 h | 7,3 s | 2,8 s | 3,1 s | 454 → 454 |
+| fraktal_256, 1 h | 11,4 s | 4,5 s | 3,1 s | 4459 → 3009 |
+| otocic_736, 1 h | 52 s | 17–19 s | 15–16 s | 2027 → 1795 |
+| karta_512, 1 h | 70 s | 23–26 s | 18–19 s | 7002 → 5074 |
+| greben_768, 1 h | 421 s | 120 s | **64 s** | 16302 → 8398 |
+| fraktal_1024, 0,5 h | 506 s, **prekinuto** | 70 s, **prekinuto** | **48 s, završeno** | 5212 (prekid) → 3482 |
+
+Ukupno ≈ 2,4× (ravna mapa, bez dubokih bara) do ≈ 6,5× (strm teren s dubokim barama); na strmim terenima koji su ranije
+prekidani simulacija sada stiže do kraja. **Cijena u tačnosti:** oba ograničenja mijenjaju model u rubnim režimima (vrlo
+tanak i vrlo duboki sloj vode), pa se polje erozije pomjeri za ~2–3 % (RMS, glatki tereni) zbog Froudeovog limita i 0,1–3,4 %
+zbog dubinskog ograničenja u odnosu na referencu s manjim Courantovim brojem; bilans vode i sedimenta ostaje tačan (testovi).
+`--max-froude 0 --wave-depth-cap 0` vraća izvorni model.
+
+**Lokalni (blokovski) vremenski korak** (`--local-dt`, eksperimentalno): mreža se dijeli na blokove od 16×16 ćelija, svaki dobije
+korak 2^ℓ·δ, susjedni blokovi se razlikuju najviše za jedan nivo, a razmjena vode i sedimenta ide kroz registre protoka
+(Berger–Colella), pa se masa čuva (testovi `LocalSteppingTests`). Teoretski broj ažuriranja ćelija pada 3,7–23× (npr. greben_768
+9,3·10⁹ → 4,0·10⁸), ali u stvarnom mjerenju **nema dobitka pri jednakoj tačnosti**: ažuriranje ćelije je ~4× skuplje (granice
+blokova, registri), a greška u vremenu raste s lokalnim Courantovim brojem. Zato je isključen; ostavljen je kao polazna tačka za
+daljnji rad.
+
+Neiskorišteno: AVX2 (petlje su ograničene dijeljenjem, mjerenjem nema dobitka); veći `--courant` (0,85–1,0) daje još 16–28 %
+manje koraka, ali pogoršava tačnost, pa nije zadan.
+
 ## 12. Ograničenja numeričkog modela
 
 - Hidraulika bez advekcijskog člana (lokalna inercijalna aproksimacija) – dobra za tok po terenu, manje tačna za
@@ -490,7 +531,7 @@ odjeljak 13).
   prostoru, infiltracija i isparavanje samo kao konstantne brzine (podrazumijevano isključeni).
 - 8-bitni i JPEG ulazi imaju stepenice/artefakte koje model tretira kao stvarne neravnine.
 - Eksplicitna šema: najdublja bara određuje Δt za cijelu mrežu, pa su velike mape i duge kiše spore
-  (OpenMP ubrzava svaki korak, ali ne smanjuje broj koraka).
+  (OpenMP ubrzava svaki korak; Froudeov limit i ograničenje dubine talasa smanjuju broj koraka, vidi odjeljak 11.1).
 - Zatvoreni rub pravi bare uz rub mape; otvoreni rub je slobodan izliv.
 
 Detaljnije: [docs/ALGORITHM_EXPLANATION.md, odjeljak 12](docs/ALGORITHM_EXPLANATION.md#12-ograničenja-modela).
