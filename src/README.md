@@ -20,8 +20,9 @@ Opšti opis projekta: [korijenski README](../README.md); objašnjenje modela: [d
 | `ConsoleInput.cpp` | 153 | Parsiranje i validacija konzolnog unosa (testabilno preko `std::istream`) |
 
 Gradnja: svi fajlovi faze 2 osim `main.cpp` čine statičku biblioteku **`prs_erosion_core`**; `main.cpp` je
-program **`prs_erosion`**. Zastavice su obične (`-Wall -Wextra -Wpedantic`, MSVC `/W4 /utf-8 /permissive-`) –
-**bez** `-fopenmp`, `-mavx2`, `/arch:AVX2`, `/openmp` (serijska faza, zahtjev AC7).
+program **`prs_erosion`**. Zastavice su `-Wall -Wextra -Wpedantic` (MSVC `/W4 /utf-8 /permissive-`) plus OpenMP
+(`-fopenmp`, MSVC `/openmp:llvm`); bez `-mavx2` / `/arch:AVX2`. Sa `-DPRS_ENABLE_OPENMP=OFF` kod je serijski
+(raniji zahtjev AC7), a rezultat je isti bit-za-bit.
 
 Redoslijed jednog koraka (`ErosionSimulation::step`):
 

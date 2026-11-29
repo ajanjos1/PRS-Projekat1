@@ -9,8 +9,11 @@ zatim unese ukupnu količinu kiše u L/m² i trajanje u satima, a program numeri
 transport i taloženje sedimenta i zapiše **erodiranu height mapu** – istih dimenzija i u istoj visinskoj skali, sa
 stvarno promijenjenim visinama terena.
 
-Ovo je **faza 2: serijska implementacija** (bez OpenMP-a, SIMD intrinsics, dretvi i GPU-a). Ranija implementacija
-(faza 1, CPU benchmark SIMD/OpenMP varijanti `prs_swe`) je zamijenjena ovom – vidi [odjeljak 13](#13-razlike-u-odnosu-na-fazu-1).
+Ovo je **faza 2** (simulator erozije; ranija faza 1, CPU benchmark `prs_swe`, zamijenjena je ovim – vidi
+[odjeljak 13](#13-razlike-u-odnosu-na-fazu-1)). Petlje po ćelijama su paralelizovane pomoću **OpenMP-a**
+(`#pragma omp parallel for` + `omp simd`) i rezultat je **bit-identičan za bilo koji broj niti**. Broj niti se
+ograničava varijablom `OMP_NUM_THREADS` (npr. `set OMP_NUM_THREADS=1` za serijsko izvršavanje); sa
+`-DPRS_ENABLE_OPENMP=OFF` program se gradi i radi serijski. Mreže manje od 16384 ćelija ostaju serijske.
 
 Detaljno objašnjenje modela za odbranu: **[docs/ALGORITHM_EXPLANATION.md](docs/ALGORITHM_EXPLANATION.md)**.
 
@@ -484,8 +487,8 @@ odjeljak 13).
 - Jedan materijal (bez slojeva tla, vegetacije), bez termalne erozije/klizanja kosina, kiša ravnomjerna u
   prostoru, infiltracija i isparavanje samo kao konstantne brzine (podrazumijevano isključeni).
 - 8-bitni i JPEG ulazi imaju stepenice/artefakte koje model tretira kao stvarne neravnine.
-- Eksplicitna šema: najdublja bara određuje Δt za cijelu mrežu; serijsko izvršavanje je sporo za velike mape i
-  duge kiše.
+- Eksplicitna šema: najdublja bara određuje Δt za cijelu mrežu, pa su velike mape i duge kiše spore
+  (OpenMP ubrzava svaki korak, ali ne smanjuje broj koraka).
 - Zatvoreni rub pravi bare uz rub mape; otvoreni rub je slobodan izliv.
 
 Detaljnije: [docs/ALGORITHM_EXPLANATION.md, odjeljak 12](docs/ALGORITHM_EXPLANATION.md#12-ograničenja-modela).

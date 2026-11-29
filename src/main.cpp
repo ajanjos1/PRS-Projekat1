@@ -1,4 +1,4 @@
-// prs_erosion – konzolni simulator hidrauličke erozije terena metodom virtuelnih cijevi (serijski, CPU).
+// prs_erosion – konzolni simulator hidrauličke erozije terena metodom virtuelnih cijevi (OpenMP, CPU).
 //
 // Ulaz:  teren odabran na karti u pregledniku (16-bitni PNG + .terrain.json sa stvarnom skalom, stižu automatski)
 //        + ukupna kiša [L/m²] + trajanje kiše [h] (+ opcioni period oticanja)
@@ -40,6 +40,10 @@
 #include <string>
 #include <vector>
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -58,7 +62,17 @@ namespace
     using namespace prs;
     using prs::console::Prompter;
 
-    constexpr const char* kProgramVersion = "prs_erosion 2.0 (faza 2: serijska simulacija erozije, virtuelne cijevi)";
+    constexpr const char* kProgramVersion = "prs_erosion 2.1 (simulacija erozije, virtuelne cijevi, OpenMP)";
+
+    // Opis izvršavanja za ispis: broj niti koje simulacija koristi (OMP_NUM_THREADS ga ograničava).
+    std::string executionText()
+    {
+#ifdef _OPENMP
+        return "paralelno na procesoru (OpenMP, " + std::to_string(omp_get_max_threads()) + " niti)";
+#else
+        return "serijski, CPU (program izgrađen bez OpenMP-a)";
+#endif
+    }
 
     // ------------------------------------------------------------------ formatiranje
     std::string num(double v, int precision = 6)
@@ -392,7 +406,7 @@ namespace
             << " s/m, Ks = " << c.erosion.dissolvingRate << " 1/s, Kd = " << c.erosion.depositionRate
             << " 1/s, erodibilni sloj = "
             << (c.erosion.erodibleDepthMeters > 0.0 ? num(c.erosion.erodibleDepthMeters) + " m" : std::string("neograničen")) << "\n"
-            << "Izvršavanje: serijski, CPU\n"
+            << "Izvršavanje: " << executionText() << "\n"
             << "Izlazni folder: " << (job.outputDirectory.empty() ? defaultOutputDirectory(job.inputPath) : job.outputDirectory) << "\n"
             << "Prikaz rezultata: " << (job.render ? (viewer::rendererAvailable() ? "renderer (OpenGL prozor)" : "nije dostupan (program izgrađen bez renderera)") : "isključen (--no-render)") << "\n";
     }
