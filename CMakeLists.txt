@@ -68,11 +68,38 @@ endif()
 set(PRS_OPENMP_AKTIVAN FALSE)
 if(PRS_ENABLE_OPENMP)
   if(MSVC)
-    # Visual Studio: klasični /openmp je OpenMP 2.0 i NE podržava ni reduction(max:...) ni `omp simd`.
-    # /openmp:llvm daje OpenMP 4.5, pa se kod prevodi isto kao na GCC-u i Clangu.
-    target_compile_options(prs_erosion_core PUBLIC /openmp:llvm)
-    set(PRS_OPENMP_AKTIVAN TRUE)
-    message(STATUS "OpenMP: UKLJUCEN (/openmp:llvm)")
+    # Visual Studio: klasični /openmp je OpenMP 2.0 i NE podržava reduction(max:...).
+    # /openmp:llvm to podržava, ali `omp simd` traži /openmp:experimental, pa se taj savjet na MSVC-u izostavlja
+    # (makro PRS_OMP_SIMD u VirtualPipesSolver.cpp).
+    # /openmp:llvm dinamički veže libomp140.x86_64.dll. Bez te biblioteke program ne bi mogao ni da se pokrene, pa se
+    # OpenMP uključuje samo ako se DLL nađe (u Visual Studio instalaciji ili u System32); inače program radi serijski.
+    find_file(PRS_LIBOMP_DLL
+      NAMES libomp140.x86_64.dll libomp140.x86.dll libomp140d.x86_64.dll
+      HINTS "$ENV{VCToolsRedistDir}" "$ENV{VCToolsInstallDir}" "$ENV{VCINSTALLDIR}" "$ENV{SystemRoot}/System32"
+      PATH_SUFFIXES x64/Microsoft.VC143.OpenMP.LLVM x86/Microsoft.VC143.OpenMP.LLVM
+                    x64/Microsoft.VC142.OpenMP.LLVM bin/Hostx64/x64 bin/Hostx86/x86
+      NO_DEFAULT_PATH)
+    if(NOT PRS_LIBOMP_DLL)
+      # Varijable VCToolsRedistDir i sl. postoje samo u "Developer" terminalu, a Pokreni.cmd radi iz običnog.
+      # Zato se putanja izvede iz kompajlera: <VS>/VC/Tools/MSVC/<ver>/bin/Hostx64/x64/cl.exe -> <VS>/VC/Redist/MSVC/*/
+      get_filename_component(_cl_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+      get_filename_component(_vc_root "${_cl_dir}/../../../../../.." ABSOLUTE)
+      file(GLOB _libomp_kandidati
+           "${_vc_root}/Redist/MSVC/*/x64/Microsoft.VC*.OpenMP.LLVM/libomp140.x86_64.dll")
+      list(SORT _libomp_kandidati)
+      if(_libomp_kandidati)
+        list(GET _libomp_kandidati -1 _libomp_nadjen)
+        set(PRS_LIBOMP_DLL "${_libomp_nadjen}" CACHE FILEPATH "libomp140 (OpenMP runtime za /openmp:llvm)" FORCE)
+      endif()
+    endif()
+    if(PRS_LIBOMP_DLL)
+      target_compile_options(prs_erosion_core PUBLIC /openmp:llvm)
+      set(PRS_OPENMP_AKTIVAN TRUE)
+      message(STATUS "OpenMP: UKLJUCEN (/openmp:llvm, ${PRS_LIBOMP_DLL})")
+    else()
+      message(WARNING "OpenMP: libomp140.x86_64.dll nije nadjen u Visual Studio instalaciji ni u System32, pa program "
+                      "radi serijski. Za paralelno izvrsavanje podesi -DPRS_LIBOMP_DLL=<puna putanja do libomp140.x86_64.dll>.")
+    endif()
   else()
     if(APPLE AND NOT DEFINED OpenMP_ROOT)
       execute_process(COMMAND brew --prefix libomp OUTPUT_VARIABLE _brew_libomp
@@ -197,23 +224,12 @@ if(WIN32)
   endif()
 
   # 2) Uz /openmp:llvm runtime NE dolazi preko uvezenog cilja, nego ga kompajler sam ulinka, pa ga gornji
-  #    korak ne vidi. Zato se libomp140 trazi u Visual Studio instalaciji i kopira ako se nadje.
-  if(MSVC AND PRS_OPENMP_AKTIVAN)
-    find_file(PRS_LIBOMP_DLL
-      NAMES libomp140.x86_64.dll libomp140.x86.dll libomp140d.x86_64.dll
-      HINTS "$ENV{VCToolsRedistDir}" "$ENV{VCToolsInstallDir}" "$ENV{VCINSTALLDIR}"
-      PATH_SUFFIXES x64/Microsoft.VC143.OpenMP.LLVM x86/Microsoft.VC143.OpenMP.LLVM
-                    x64/Microsoft.VC142.OpenMP.LLVM bin/Hostx64/x64 bin/Hostx86/x86
-      NO_DEFAULT_PATH)
-    if(PRS_LIBOMP_DLL)
-      foreach(_tgt IN LISTS _prs_exe)
-        add_custom_command(TARGET ${_tgt} POST_BUILD
-          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PRS_LIBOMP_DLL}" "$<TARGET_FILE_DIR:${_tgt}>")
-      endforeach()
-      message(STATUS "OpenMP DLL: kopira se pored programa (${PRS_LIBOMP_DLL})")
-    else()
-      message(STATUS "OpenMP DLL: libomp140 nije nadjen automatski. Ako program ne krene izvan Visual Studija, "
-                     "kopiraj libomp140.x86_64.dll pored .exe-a ili ga podesi sa -DPRS_LIBOMP_DLL=<puna putanja>.")
-    endif()
+  #    korak ne vidi. DLL je nađen u odjeljku OpenMP (PRS_LIBOMP_DLL) i kopira se pored programa.
+  if(MSVC AND PRS_OPENMP_AKTIVAN AND PRS_LIBOMP_DLL)
+    foreach(_tgt IN LISTS _prs_exe)
+      add_custom_command(TARGET ${_tgt} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PRS_LIBOMP_DLL}" "$<TARGET_FILE_DIR:${_tgt}>")
+    endforeach()
+    message(STATUS "OpenMP DLL: kopira se pored programa (${PRS_LIBOMP_DLL})")
   endif()
 endif()

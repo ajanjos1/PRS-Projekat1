@@ -10,6 +10,15 @@
 #include <algorithm>
 #include <cmath>
 
+// `omp simd` je samo savjet kompajleru da vektorizuje petlju (rezultat je isti). MSVC ga prihvata tek uz
+// /openmp:experimental, a taj prekidač isključuje /openmp:llvm koji treba za reduction(max : ...), pa se na MSVC-u
+// izostavlja; kompajler petlju vektorizuje i sam. Na GCC-u i Clangu ostaje kao i prije.
+#if defined(_OPENMP) && !defined(_MSC_VER)
+#define PRS_OMP_SIMD _Pragma("omp simd")
+#else
+#define PRS_OMP_SIMD
+#endif
+
 namespace prs
 {
     VirtualPipesSolver::VirtualPipesSolver(const WaterFlowParameters& parameters) : _p(parameters) {}
@@ -219,7 +228,7 @@ namespace prs
                     }
                     continue;
                 }
-#pragma omp simd
+            PRS_OMP_SIMD
             for (int x = x0; x < x1; ++x)
             {
                 const std::size_t i = red + static_cast<std::size_t>(x);
