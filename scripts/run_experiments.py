@@ -26,7 +26,7 @@ MAPS = {
 
 def run(exe, out_root, name, input_path, rain, hours, extra=()):
     out_dir = out_root / name
-    cmd = [str(exe), "--input", input_path, "--rain", str(rain), "--hours", str(hours), "--out", str(out_dir), *extra]
+    cmd = [str(exe), "--input", input_path, "--rain", str(rain), "--hours", str(hours), "--out", str(out_dir), "--no-render", *extra]
     print(f"--> {name}: {' '.join(cmd[1:])}", flush=True)
     t0 = time.perf_counter()
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

@@ -1,6 +1,6 @@
 // Lokalni server za birač terena: stranica se servira, upload radi samo s tokenom i lokalnim Host zaglavljem,
 // neispravni podaci se odbijaju. Klijent je jednostavan socket u istom procesu: zahtjev se pošalje u bafer
-// socketa, pa poll() servera obradi vezu (bez dretvi).
+// socketa, pa poll() servera obradi vezu (bez dretvi; posljednji test provjerava i pozadinsku dretvu).
 
 #include "LocalTerrainServer.hpp"
 #include "TestFramework.hpp"
@@ -75,6 +75,8 @@ namespace
 
     const std::string kPng = std::string("\x89PNG\r\n\x1a\n", 8) + "ostatak-slike";
     const std::string kJson = R"({"formatVersion":1,"cellSizeMeters":11.3,"minElevationMeters":1000,"maxElevationMeters":2058})";
+    const std::string kRain = R"({"formatVersion":1,"rainMillimeters":80,"rainHours":2,"runoffHours":0.5,"boundary":"open",
+                                  "cloudShape":"ellipse","cloudX0":10,"cloudY0":5,"cloudX1":60,"cloudY1":45,"width":100,"height":80})";
 }
 
 PRS_TEST("TerrainReceiver", stranica_upload_i_zastita)
@@ -115,13 +117,65 @@ PRS_TEST("TerrainReceiver", stranica_upload_i_zastita)
     CHECK(startsWith(post(server, "/upload/png?" + tok + "&name=..%2F..%2Fteren_N43.7%20x", kPng), "HTTP/1.1 200"));
     CHECK(!server.complete()); // fali JSON
     CHECK(startsWith(post(server, "/upload/json?" + tok, kJson, "localhost:" + std::to_string(server.port())), "HTTP/1.1 200"));
+    CHECK(!server.complete()); // fale padavine i oblak
+    CHECK(startsWith(post(server, "/upload/rain?" + tok, R"({"rainMillimeters":-5,"rainHours":1})"), "HTTP/1.1 400"));
+    CHECK(startsWith(post(server, "/upload/rain?" + tok, R"({"rainMillimeters":5,"rainHours":1,"cloudShape":"trokut"})"), "HTTP/1.1 400"));
+    CHECK(startsWith(post(server, "/upload/rain?pogresan", kRain), "HTTP/1.1 403"));
+    CHECK(!server.complete());
+    CHECK(startsWith(post(server, "/upload/rain?" + tok, kRain), "HTTP/1.1 200"));
     CHECK(server.complete());
     const ReceivedTerrain r = server.take();
     CHECK(r.name == "teren_N43.7x"); // "../" i razmak uklonjeni – nema izlaska iz foldera
     CHECK(std::string(r.png.begin(), r.png.end()) == kPng);
     CHECK(r.json == kJson);
+    CHECK(r.rain == kRain);
     CHECK(!server.complete());
 
+    server.stop();
+    CHECK(!server.running());
+    std::error_code ec;
+    fs::remove(html, ec);
+}
+
+// Napredak simulacije za stranicu: GET /progress traži token, vraća posljednji JSON iz setProgress, a dok je
+// simulacija u toku (setBusy) novi upload se odbija. Pozadinska dretva (startBackground) odgovara bez poll().
+PRS_TEST("TerrainReceiver", napredak_u_pregledniku)
+{
+    const fs::path html = fs::temp_directory_path() / "prs_receiver_progress.html";
+    std::ofstream(html, std::ios::binary) << "<!doctype html><title>birac</title>";
+    TerrainReceiver server;
+    if (const std::string error = server.start(html); !error.empty())
+    {
+        note("server nije pokrenut: " + error);
+        return;
+    }
+    const std::string host = "127.0.0.1:" + std::to_string(server.port());
+    const std::string tok = "token=" + server.token();
+    const auto get = [&](const std::string& target) { return httpExchange(server, "GET " + target + " HTTP/1.1\r\nHost: " + host + "\r\n\r\n"); };
+
+    CHECK(startsWith(get("/progress?token=pogresan"), "HTTP/1.1 403"));
+    const std::string waiting = get("/progress?" + tok);
+    CHECK(startsWith(waiting, "HTTP/1.1 200"));
+    CHECK(waiting.find(R"({"state":"ceka"})") != std::string::npos);
+
+    // kad stignu sva tri dijela, stanje postaje "primljeno" (stranica ne vidi rezultat prethodne simulacije)
+    CHECK(startsWith(post(server, "/upload/png?" + tok + "&name=t", kPng), "HTTP/1.1 200"));
+    CHECK(startsWith(post(server, "/upload/json?" + tok, kJson), "HTTP/1.1 200"));
+    CHECK(startsWith(post(server, "/upload/rain?" + tok, kRain), "HTTP/1.1 200"));
+    CHECK(get("/progress?" + tok).find(R"("state":"primljeno")") != std::string::npos);
+    server.take();
+
+    server.setBusy(true);
+    server.setProgress(R"({"state":"radi","fraction":0.25})");
+    CHECK(get("/progress?" + tok).find(R"({"state":"radi","fraction":0.25})") != std::string::npos);
+    CHECK(startsWith(post(server, "/upload/png?" + tok + "&name=t", kPng), "HTTP/1.1 409"));
+    server.setBusy(false);
+    CHECK(startsWith(post(server, "/upload/png?" + tok + "&name=t", kPng), "HTTP/1.1 200"));
+
+    // pozadinska dretva: httpExchange-ov poll() se tada vrati bez zahtjeva (dretva ga je već obradila)
+    server.startBackground();
+    server.setProgress(R"({"state":"gotovo"})");
+    CHECK(get("/progress?" + tok).find(R"({"state":"gotovo"})") != std::string::npos);
     server.stop();
     CHECK(!server.running());
     std::error_code ec;

@@ -8,6 +8,7 @@
 // biblioteka. Nepoznati ključevi se ignorišu, što dopušta nova polja bez promjene programa.
 
 #include "Heightmap.hpp"
+#include "SimulationConfig.hpp"
 
 #include <filesystem>
 #include <optional>
@@ -50,4 +51,30 @@ namespace prs
 
     // Najnoviji par <ime>.png + <ime>.terrain.json u folderu (npr. Preuzimanja); prazno ako ga nema.
     std::optional<TerrainExport> findLatestTerrainExport(const std::filesystem::path& folder);
+
+    // ------------------------------------------------------------------ padavine i oblak (<ime>.kisa.json)
+    // Birač terena, nakon što korisnik na pregledu terena nacrta oblak i upiše padavine, pravi i <ime>.kisa.json:
+    //   rainMillimeters, rainHours, runoffHours, boundary ("closed"/"open"),
+    //   cloudShape ("everywhere"/"rectangle"/"ellipse"), cloudX0, cloudY0, cloudX1, cloudY1 (u pikselima slike),
+    //   width, height (dimenzije slike za koje su koordinate zadane).
+    // Tako se ništa od toga ne unosi u konzoli.
+    struct RainSettings
+    {
+        RainfallEvent rainfall;
+        double runoffHours = 0.0;
+        BoundaryCondition boundary = BoundaryCondition::Closed;
+        RainArea area;
+        int width = 0; // 0 = nepoznato
+        int height = 0;
+    };
+
+    // Baca std::runtime_error s razlogom (nedostaje količina kiše, nepoznat oblik oblaka, neispravan broj...).
+    RainSettings parseRainSettings(const std::string& jsonText);
+    RainSettings loadRainSettings(const std::filesystem::path& file);
+    // <folder slike>/<ime slike bez nastavka>.kisa.json
+    std::filesystem::path rainSettingsSidecar(const std::filesystem::path& image);
+
+    // Upiše padavine i oblak u konfiguraciju. Ako je slika druge veličine od one za koju je oblak nacrtan,
+    // koordinate oblaka se skaliraju. Vraća prazan string ili razlog odbijanja.
+    std::string applyRainSettings(const RainSettings& settings, SimulationConfig& config, int imageWidth, int imageHeight);
 }

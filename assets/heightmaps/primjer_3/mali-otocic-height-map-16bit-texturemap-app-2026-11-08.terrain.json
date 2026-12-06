@@ -1,0 +1,12 @@
+{
+  "formatVersion": 1,
+  "heightmapFile": "mali-otocic-height-map-16bit-texturemap-app-2026-11-08.png",
+  "width": 736,
+  "height": 736,
+  "cellSizeMeters": 30,
+  "minElevationMeters": 0,
+  "maxElevationMeters": 100,
+  "encoding": "16-bit grayscale PNG; 0 = minElevationMeters, 65535 = maxElevationMeters (linearno)",
+  "source": "primjer iz priloga (nije s karte); skala je pretpostavka modela (30 m po pikselu, 0-100 m), ista kao ranije zadane vrijednosti",
+  "createdBy": "PRS (rucno, za primjere)"
+}

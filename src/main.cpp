@@ -1,18 +1,24 @@
-// prs_erosion – konzolni simulator hidrauličke erozije terena metodom virtuelnih cijevi (serijski, CPU).
+// prs_erosion – konzolni simulator hidrauličke erozije terena metodom virtuelnih cijevi (OpenMP, CPU).
 //
-// Ulaz:  height mapa (PNG ili JPEG) + ukupna kiša [L/m²] + trajanje kiše [h] (+ opcioni period oticanja)
-// Izlaz: erodirana height mapa (16-bitni PNG, iste dimenzije i ista visinska skala) + izvještaj i vizualizacije
+// Ulaz:  teren odabran na karti u pregledniku (16-bitni PNG + .terrain.json sa stvarnom skalom, stižu automatski)
+//        + ukupna kiša [L/m²] + trajanje kiše [h] (+ opcioni period oticanja)
+// Izlaz: erodirani teren prikazan u OpenGL rendereru (prozor; original/erodirano, erozija i taloženje u boji),
+//        uz erodiranu height mapu (16-bitni PNG, ista skala), izvještaj i vizualizacije u output/<ime>/
 //
 // Načini rada:
-//   prs_erosion                         interaktivni meni ([1] Učitaj heightmapu, [2] Izlaz; sva pitanja na bosanskom)
-//   prs_erosion --input mapa.png --rain 100 --hours 5 [opcije]      bez pitanja (skripte, testovi)
+//   prs_erosion                         interaktivni meni ([1] Odaberi teren na karti, [2] Izlaz; sve na bosanskom)
+//   prs_erosion --input tereni/x.png --rain 100 --hours 5 [opcije]   ponovo pokreni već odabrani teren (skripte)
 //   prs_erosion --help                  sve opcije
 //
+// Ručnog unosa height mape i njenih metapodataka (veličina ćelije, min/max visina, invertovanje) nema: skala
+// terena uvijek dolazi iz metapodataka birača terena (<ime>.terrain.json).
+//
 // Ovaj fajl sadrži SAMO konzolni interfejs: numerika je u ErosionSimulation (ne zna za konzolu ni slike),
-// učitavanje u HeightmapIO, izvoz u ResultExport.
+// učitavanje u HeightmapIO, izvoz u ResultExport, prikaz u ErosionViewer (renderer).
 
 #include "ConsoleInput.hpp"
 #include "ErosionSimulation.hpp"
+#include "ErosionViewer.hpp"
 #include "HeightmapIO.hpp"
 #include "ImageWriter.hpp"
 #include "ResultExport.hpp"
@@ -32,7 +38,12 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -52,7 +63,17 @@ namespace
     using namespace prs;
     using prs::console::Prompter;
 
-    constexpr const char* kProgramVersion = "prs_erosion 2.0 (faza 2: serijska simulacija erozije, virtuelne cijevi)";
+    constexpr const char* kProgramVersion = "prs_erosion 2.1 (simulacija erozije, virtuelne cijevi, OpenMP)";
+
+    // Opis izvršavanja za ispis: broj niti koje simulacija koristi (OMP_NUM_THREADS ga ograničava).
+    std::string executionText()
+    {
+#ifdef _OPENMP
+        return "paralelno na procesoru (OpenMP, " + std::to_string(omp_get_max_threads()) + " niti)";
+#else
+        return "serijski, CPU (program izgrađen bez OpenMP-a)";
+#endif
+    }
 
     // ------------------------------------------------------------------ formatiranje
     std::string num(double v, int precision = 6)
@@ -108,12 +129,13 @@ namespace
     struct Job
     {
         std::string inputPath;
-        TerrainScale scale;
-        bool invert = false;
+        TerrainScale scale;          // uvijek iz metapodataka birača terena
         SimulationConfig config;
         std::string outputDirectory; // prazno = output/<ime_ulaza>
         bool writeCsv = false;
         std::string terrainJson;     // --terrain-json: metapodaci iz birača terena (prazno = traži <ime>.terrain.json)
+        std::string rainJson;        // --rain-config: padavine i oblak iz birača terena (<ime>.kisa.json)
+        bool render = true;          // na kraju prikaži erodirani teren u rendereru (--no-render isključuje)
     };
 
     std::string baseNameOf(const std::string& path)
@@ -128,20 +150,6 @@ namespace
 
     // ------------------------------------------------------------------ birač terena (tools/terrain_picker.html)
     namespace fs = std::filesystem;
-
-    fs::path downloadsFolder()
-    {
-#if defined(_WIN32)
-        wchar_t buffer[2048];
-        const DWORD n = GetEnvironmentVariableW(L"USERPROFILE", buffer, static_cast<DWORD>(std::size(buffer)));
-        if (n > 0 && n < std::size(buffer))
-            return fs::path(buffer) / L"Downloads";
-        return {};
-#else
-        const char* home = std::getenv("HOME");
-        return home ? fs::path(home) / "Downloads" : fs::path{};
-#endif
-    }
 
     fs::path executableDirectory()
     {
@@ -182,23 +190,17 @@ namespace
         return std::nullopt;
     }
 
-    bool openInBrowser(const fs::path& file)
+    // Folder sa shaderima i postavkama renderera (CMake ga kopira u <folder programa>/renderer).
+    std::string rendererRuntimeDirectory()
     {
-#if defined(_WIN32)
-        const HINSTANCE result = ShellExecuteW(nullptr, L"open", file.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        return reinterpret_cast<INT_PTR>(result) > 32;
-#else
-        std::string quoted = "'";
-        for (const char c : pathToUtf8(file))
-            quoted += (c == '\'') ? std::string("'\\''") : std::string(1, c);
-        quoted += "'";
-#if defined(__APPLE__)
-        const std::string command = "open " + quoted + " >/dev/null 2>&1 &";
-#else
-        const std::string command = "xdg-open " + quoted + " >/dev/null 2>&1 &";
-#endif
-        return std::system(command.c_str()) == 0;
-#endif
+        for (const fs::path& start : {executableDirectory(), fs::current_path()})
+        {
+            std::error_code ec;
+            const fs::path candidate = start / "renderer";
+            if (!start.empty() && fs::is_regular_file(candidate / "assets" / "shaders" / "terrain.frag", ec))
+                return pathToUtf8(candidate);
+        }
+        return {};
     }
 
     bool openUrl(const std::string& url)
@@ -252,7 +254,9 @@ namespace
         const fs::path folder = "tereni";
         fs::create_directories(folder);
         std::string name = r.name;
-        for (int k = 2; fs::exists(folder / (name + ".png")) || fs::exists(folder / (name + ".terrain.json")); ++k)
+        for (int k = 2; fs::exists(folder / (name + ".png")) || fs::exists(folder / (name + ".terrain.json")) ||
+                        fs::exists(folder / (name + ".kisa.json"));
+             ++k)
             name = r.name + "_" + std::to_string(k);
         const fs::path png = folder / (name + ".png");
         {
@@ -267,48 +271,38 @@ namespace
             if (!f)
                 throw std::runtime_error("Ne mogu zapisati metapodatke terena");
         }
+        {
+            std::ofstream f(rainSettingsSidecar(png), std::ios::binary);
+            f << r.rain;
+            if (!f)
+                throw std::runtime_error("Ne mogu zapisati podatke o padavinama");
+        }
         return pathToUtf8(png);
     }
 
-    // Pokreće lokalni server, otvara birač u pregledniku i čeka da stranica pošalje teren.
-    // Vraća putanju spremljenog PNG-a; nullopt ako server nije pokrenut ili je korisnik pritisnuo Enter (odustao).
-    std::optional<std::string> receiveFromBrowser(Prompter& ask, std::ostream& out, const fs::path& html, bool& eof,
-                                                  bool& pageOpened)
+    // Čeka da stranica birača (server već radi u pozadinskoj dretvi) pošalje teren, oblak i padavine.
+    // Vraća putanju spremljenog PNG-a; nullopt ako je korisnik pritisnuo Enter (povratak u meni).
+    std::optional<std::string> receiveFromBrowser(Prompter& ask, std::ostream& out, TerrainReceiver& server, bool& eof)
     {
-        TerrainReceiver server;
-        if (const std::string error = server.start(html); !error.empty())
+        out << "Čekam teren iz preglednika... (Enter = povratak u meni)\n" << std::flush;
+        while (!server.complete())
         {
-            out << "\n  ! Lokalni server nije pokrenut (" << error << "); teren ćete preuzeti ručno.\n";
-            return std::nullopt;
-        }
-        pageOpened = openUrl(server.url());
-        out << "\n" << (pageOpened ? "Otvaram birač terena u pregledniku:" : "  ! Preglednik se nije otvorio automatski. Otvorite ovu adresu:")
-            << "\n  " << server.url() << "\n\n"
-            << "Odaberite područje i kliknite „Generiši teren“ – podaci stižu u program automatski.\n"
-            << "Čekam teren iz preglednika... (Enter = odustani i učitaj fajl ručno)\n"
-            << std::flush;
-        while (true)
-        {
-            server.poll(200);
-            if (server.complete())
-                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
             if (consoleInputAvailable())
             {
                 if (!ask.readLine(""))
                     eof = true;
-                else
-                    out << "Čekanje je prekinuto.\n";
                 return std::nullopt;
             }
         }
         const ReceivedTerrain received = server.take();
-        // Odgovori stranici su već poslani; server se gasi kad `server` izađe iz opsega.
+        // Odgovori stranici su već poslani; server ostaje upaljen (stranica preko njega prati napredak).
         try
         {
             const std::string png = saveReceivedTerrain(received);
             out << "\nTeren je primljen iz preglednika (" << received.png.size() / 1024 << " KB) i spremljen:\n  "
                 << pathToUtf8(fs::absolute(pathFromUtf8(png))) << "\n  " << pathToUtf8(fs::absolute(terrainMetadataSidecar(pathFromUtf8(png))))
-                << "\n";
+                << "\n  " << pathToUtf8(fs::absolute(rainSettingsSidecar(pathFromUtf8(png)))) << "\n";
             return png;
         }
         catch (const std::exception& e)
@@ -395,21 +389,25 @@ namespace
         out << "Kiša: " << num(c.rainfall.totalMillimeters) << " L/m2 (= " << num(c.rainfall.totalMillimeters) << " mm)\n"
             << "Trajanje kiše: " << num(c.rainfall.durationHours) << " h\n"
             << "Intenzitet kiše: " << num(c.rainfall.intensityMillimetersPerHour()) << " mm/h\n"
+            << "Oblak (gdje pada kiša): " << c.rainArea.describe() << ", " << c.rainArea.coveredCells(info.width, info.height)
+            << " ćelija = " << fixed(100.0 * static_cast<double>(c.rainArea.coveredCells(info.width, info.height)) /
+                                      (static_cast<double>(info.width) * info.height), 1)
+            << " % mape\n"
             << "Oticanje nakon kiše: " << num(c.runoffHours) << " h (bez padavina)\n"
             << "Simulirano vrijeme: " << num(c.totalSeconds()) << " s\n"
             << "Veličina mreže: " << info.width << " x " << info.height << " (ćelije od " << num(job.scale.cellSizeMeters)
             << " m, " << num(job.scale.cellSizeMeters * info.width / 1000.0, 4) << " x "
             << num(job.scale.cellSizeMeters * info.height / 1000.0, 4) << " km)\n"
-            << "Visina terena: " << num(job.scale.minElevationMeters) << " .. " << num(job.scale.maxElevationMeters) << " m"
-            << (job.invert ? " (invertovano: bijelo = najniže)" : "") << "\n"
+            << "Visina terena: " << num(job.scale.minElevationMeters) << " .. " << num(job.scale.maxElevationMeters) << " m\n"
             << "Rubni uslov: " << boundaryText(c.flow.boundary) << "\n"
             << "Algoritam: metoda virtuelnih cijevi (Mei 2007) + Manningovo trenje, hidraulička erozija\n"
             << "Parametri: n = " << c.flow.manningN << ", Kc = " << c.erosion.capacityCoefficient
             << " s/m, Ks = " << c.erosion.dissolvingRate << " 1/s, Kd = " << c.erosion.depositionRate
             << " 1/s, erodibilni sloj = "
             << (c.erosion.erodibleDepthMeters > 0.0 ? num(c.erosion.erodibleDepthMeters) + " m" : std::string("neograničen")) << "\n"
-            << "Izvršavanje: serijski, CPU\n"
-            << "Izlazni folder: " << (job.outputDirectory.empty() ? defaultOutputDirectory(job.inputPath) : job.outputDirectory) << "\n";
+            << "Izvršavanje: " << executionText() << "\n"
+            << "Izlazni folder: " << (job.outputDirectory.empty() ? defaultOutputDirectory(job.inputPath) : job.outputDirectory) << "\n"
+            << "Prikaz rezultata: " << (job.render ? (viewer::rendererAvailable() ? "renderer (OpenGL prozor)" : "nije dostupan (program izgrađen bez renderera)") : "isključen (--no-render)") << "\n";
     }
 
     ProgressCallback consoleProgress(std::ostream& out)
@@ -428,6 +426,64 @@ namespace
         };
     }
 
+    // ------------------------------------------------------------------ napredak u pregledniku
+    // Stranica birača čita GET /progress (vidi LocalTerrainServer.hpp) i prikazuje traku napretka.
+    std::string jsonString(const std::string& v)
+    {
+        std::string o = "\"";
+        for (const char c : v)
+        {
+            if (c == '"' || c == '\\')
+                o += '\\', o += c;
+            else if (static_cast<unsigned char>(c) < 0x20)
+                o += ' ';
+            else
+                o += c;
+        }
+        return o + "\"";
+    }
+
+    std::string jsonNumber(double v)
+    {
+        if (!std::isfinite(v))
+            return "null";
+        std::ostringstream os;
+        os.imbue(std::locale::classic());
+        os << std::setprecision(10) << v;
+        return os.str();
+    }
+
+    // Poruka stranici (state = radi / izvoz / gotovo / greska) bez brojeva napretka.
+    std::string browserState(const std::string& state, const std::string& terrain, const std::string& message)
+    {
+        return "{\"state\":" + jsonString(state) + ",\"terrain\":" + jsonString(terrain) + ",\"message\":" + jsonString(message) + "}";
+    }
+
+    std::string browserProgressJson(const SimulationProgress& p, const std::string& terrain, int threads)
+    {
+        const double fraction = p.fraction();
+        const double eta = fraction > 0.0 ? p.wallSeconds * (1.0 - fraction) / fraction : -1.0;
+        std::ostringstream o;
+        o << "{\"state\":\"radi\",\"terrain\":" << jsonString(terrain) << ",\"fraction\":" << jsonNumber(fraction)
+          << ",\"simulatedSeconds\":" << jsonNumber(p.simulatedSeconds) << ",\"totalSeconds\":" << jsonNumber(p.totalSeconds)
+          << ",\"step\":" << p.step << ",\"dt\":" << jsonNumber(p.lastTimeStep) << ",\"elapsed\":" << jsonNumber(p.wallSeconds)
+          << ",\"eta\":" << jsonNumber(eta) << ",\"raining\":" << (p.raining ? "true" : "false") << ",\"threads\":" << threads << "}";
+        return o.str();
+    }
+
+    std::string browserDoneJson(const ErosionSimulation& sim, const std::string& terrain, const std::string& outputDir)
+    {
+        const SimulationStatistics& st = sim.statistics();
+        std::ostringstream o;
+        o << "{\"state\":\"gotovo\",\"terrain\":" << jsonString(terrain) << ",\"fraction\":1"
+          << ",\"aborted\":" << (st.aborted ? "true" : "false") << ",\"steps\":" << st.steps
+          << ",\"simulatedSeconds\":" << jsonNumber(st.simulatedSeconds) << ",\"wallSeconds\":" << jsonNumber(st.wallSeconds)
+          << ",\"erodedVolume\":" << jsonNumber(st.netLoweredVolume) << ",\"depositedVolume\":" << jsonNumber(st.netRaisedVolume)
+          << ",\"maxLowering\":" << jsonNumber(st.maxLowering) << ",\"maxRaise\":" << jsonNumber(st.maxRaise)
+          << ",\"outputDir\":" << jsonString(pathToUtf8(fs::absolute(pathFromUtf8(outputDir)))) << "}";
+        return o.str();
+    }
+
     void printResults(std::ostream& out, const Job& job, const ErosionSimulation& sim, const ExportResult& ex)
     {
         const SimulationStatistics& st = sim.statistics();
@@ -437,7 +493,18 @@ namespace
             << "Simulirano vrijeme: " << num(st.simulatedSeconds / 3600.0) << " h (" << num(job.config.rainfall.durationHours)
             << " h kiše + " << num(job.config.runoffHours) << " h oticanja)\n"
             << "Vrijeme izvršavanja: " << fixed(st.wallSeconds, 2) << " s (" << st.steps << " vremenskih koraka, dt "
-            << num(st.minTimeStep, 3) << " .. " << num(st.maxTimeStep, 3) << " s)\n\n"
+            << num(st.minTimeStep, 3) << " .. " << num(st.maxTimeStep, 3) << " s)\n";
+        if (!st.localTimeStepping)
+        {
+            static const char* names[SimulationStatistics::kPhaseCount] = {"kiša", "protoci (cijevi)", "voda i brzina",
+                                                                            "erozija", "transport sedimenta", "gubici"};
+            out << "Vrijeme po fazama:";
+            for (int k = 0; k < SimulationStatistics::kPhaseCount; ++k)
+                if (st.phaseSeconds[k] >= 0.005)
+                    out << (k ? ", " : " ") << names[k] << " " << fixed(st.phaseSeconds[k], 2) << " s";
+            out << "\n";
+        }
+        out << "\n"
             << "Ukupno erodirani materijal: " << fixed(st.grossErodedVolume, 2) << " m3 (zbir svih događaja erozije)\n"
             << "Ukupno istaloženi materijal: " << fixed(st.grossDepositedVolume + st.settledAtEndVolume, 2)
             << " m3 (uključujući " << fixed(st.settledAtEndVolume, 2) << " m3 istaloženo na kraju)\n"
@@ -466,31 +533,88 @@ namespace
         out << (st.aborted ? "\nSimulacija je PREKINUTA: " + st.abortReason + "\n" : "\nRezultat je uspješno sačuvan.\n");
     }
 
-    // Učitavanje + simulacija + izvoz. Vraća izlazni kod (0 = uspjeh).
-    int runJob(Job job, const Heightmap& map, const RasterInfo& info, std::ostream& out)
+    // Izlaz programa: erodirani teren (i original za poređenje) u prozoru renderera. Vraća se kad se prozor zatvori.
+    void showInRenderer(std::ostream& out, const Job& job, const ErosionSimulation& sim)
+    {
+        if (!viewer::rendererAvailable())
+        {
+            out << "\nPrikaz kroz renderer nije dostupan: " << viewer::showErodedTerrain({}) << ".\n";
+            return;
+        }
+        viewer::ErodedTerrainView view;
+        view.name = baseNameOf(job.inputPath);
+        view.width = sim.state().width;
+        view.height = sim.state().height;
+        view.cellSizeMeters = job.scale.cellSizeMeters;
+        const auto toFloat = [](const Grid2D<double>& g) { return std::vector<float>(g.values().begin(), g.values().end()); };
+        view.originalMeters = toFloat(sim.initialTerrain());
+        view.erodedMeters = toFloat(sim.state().terrain);
+        view.waterMaxDepthMeters = toFloat(sim.state().maxWaterDepth);
+        view.runtimeDirectory = rendererRuntimeDirectory();
+        if (view.runtimeDirectory.empty())
+        {
+            out << "\n  ! Prikaz kroz renderer nije moguć: nije pronađen folder renderer/ (shaderi) pored programa.\n"
+                   "    Ponovo izgradite projekat (CMake ga kopira pri svakom buildu).\n";
+            return;
+        }
+        out << "\nOtvaram renderer sa erodiranim terenom (crveno = erozija, plavo = taloženje).\n"
+               "Kamera: WASD + miš, TAB oslobađa miš, X sakriva panel. Zatvorite prozor za nastavak.\n"
+            << std::flush;
+        const std::string error = viewer::showErodedTerrain(view);
+        if (error.empty())
+            out << "Prozor renderera je zatvoren.\n";
+        else
+            out << "\n  ! Prikaz kroz renderer nije uspio: " << error << ".\n    Rezultati su sačuvani u fajlovima (vidi iznad).\n";
+    }
+
+    // Učitavanje + simulacija + izvoz + prikaz. Vraća izlazni kod (0 = uspjeh).
+    // browser != nullptr: napredak se šalje i stranici birača (traka napretka u pregledniku).
+    int runJob(Job job, const Heightmap& map, const RasterInfo& info, std::ostream& out, TerrainReceiver* browser = nullptr)
     {
         if (job.outputDirectory.empty())
             job.outputDirectory = defaultOutputDirectory(job.inputPath);
+        const std::string terrainName = baseNameOf(job.inputPath);
 
-        out << "\nPokrećem simulaciju (napredak se osvježava svakih nekoliko sekundi; prekid: Ctrl+C)...\n\n";
+        out << "\nPokrećem simulaciju (" << (browser ? "napredak se prati u pregledniku" : "napredak se osvježava svakih nekoliko sekundi")
+            << "; prekid: Ctrl+C)...\n\n";
         std::optional<ErosionSimulation> sim;
         try
         {
             sim.emplace(map, job.config);
-            sim->run(consoleProgress(out), 20, 3.0);
+            ProgressCallback progress = consoleProgress(out);
+            if (browser)
+            {
+#ifdef _OPENMP
+                const int threads = omp_get_max_threads();
+#else
+                const int threads = 1;
+#endif
+                progress = [console = std::move(progress), browser, terrainName, threads](const SimulationProgress& p) {
+                    browser->setProgress(browserProgressJson(p, terrainName, threads));
+                    if (p.milestone) // u konzoli ostaju samo trajni redovi (svakih 5 %), detalji su u pregledniku
+                        console(p);
+                };
+                browser->setProgress(browserState("radi", terrainName, "Pripremam simulaciju..."));
+            }
+            // U pregledniku se napredak osvježava svakih pola sekunde, u konzoli je dovoljno svake 3 s.
+            sim->run(progress, 20, browser ? 0.5 : 3.0);
         }
         catch (const std::exception& e)
         {
             out << "\nGREŠKA: simulacija nije uspjela: " << e.what() << "\n";
+            if (browser)
+                browser->setProgress(browserState("greska", terrainName, std::string("simulacija nije uspjela: ") + e.what()));
             return 3;
         }
+        if (browser)
+            browser->setProgress(browserState("izvoz", terrainName, "Upisujem rezultate..."));
         out << (sim->statistics().aborted ? "\nSimulacija je prekinuta!\n" : "\nSimulacija je završena!\n");
 
         RunDescription run;
         run.inputPath = job.inputPath;
         run.raster = info;
         run.scale = job.scale;
-        run.inverted = job.invert;
+        run.inverted = false; // birač terena uvijek pravi crno = najniže
         run.config = job.config;
         run.programVersion = kProgramVersion;
         ExportOptions options;
@@ -502,179 +626,91 @@ namespace
             out << "Upisujem rezultate...\n";
             const ExportResult ex = exportResults(options, run, *sim);
             printResults(out, job, *sim, ex);
+            if (browser)
+                browser->setProgress(browserDoneJson(*sim, terrainName, job.outputDirectory));
         }
         catch (const std::exception& e)
         {
             out << "\nGREŠKA: izvoz rezultata nije uspio: " << e.what() << "\n";
+            if (browser)
+                browser->setProgress(browserState("greska", terrainName, std::string("izvoz rezultata nije uspio: ") + e.what()));
             return 4;
         }
+        if (job.render)
+            showInRenderer(out, job, *sim);
         return sim->statistics().aborted ? 3 : 0;
     }
 
     // ------------------------------------------------------------------ interaktivni način
-    std::optional<std::string> positive(double v)
+    // Teren primljen iz birača: učita sliku, njene metapodatke (skala terena) i padavine s oblakom (sve uneseno u
+    // pregledniku), pa pokrene simulaciju. Vraća false ako je korisnik zatvorio ulaz (EOF).
+    bool interactiveSession(std::ostream& out, const std::string& terrainPath, TerrainReceiver* browser)
     {
-        if (v <= 0.0)
-            return std::string("Vrijednost mora biti veća od nule.");
-        return std::nullopt;
-    }
-
-    std::optional<std::string> nonNegative(double v)
-    {
-        if (v < 0.0)
-            return std::string("Vrijednost ne može biti negativna.");
-        return std::nullopt;
-    }
-
-    // Poslije birača terena: sačeka da korisnik preuzme fajlove, pa ponudi najnoviji izvoz iz foldera Preuzimanja.
-    // Vraća putanju PNG-a (UTF-8) ako ga je korisnik prihvatio; `eof` postaje true ako je ulaz zatvoren.
-    std::optional<std::string> offerLatestExport(Prompter& ask, std::ostream& out, bool& eof)
-    {
-        out << "\nU pregledniku odaberite područje i kliknite „Generiši teren“, pa „Preuzmi oba fajla“ (.png i .terrain.json).\n";
-        if (!ask.readLine("Kad su fajlovi preuzeti, pritisnite Enter:"))
-        {
-            eof = true;
-            return std::nullopt;
-        }
-        const fs::path folder = downloadsFolder();
-        const auto latest = folder.empty() ? std::nullopt : findLatestTerrainExport(folder);
-        if (!latest)
-        {
-            out << "Izvoz nije pronađen u folderu Preuzimanja" << (folder.empty() ? "" : " (" + pathToUtf8(folder) + ")")
-                << ". Unesite putanju do PNG-a ručno.\n";
-            return std::nullopt;
-        }
-        const auto age = std::chrono::duration_cast<std::chrono::minutes>(fs::file_time_type::clock::now() - latest->modified);
-        out << "\nNajnoviji izvoz iz birača terena: " << pathToUtf8(latest->png) << "\n  (preuzet prije " << std::max<long long>(0, age.count())
-            << " min)\n";
-        const auto yes = ask.askYesNo("Koristiti ovaj fajl?", true);
-        if (!yes)
-        {
-            eof = true;
-            return std::nullopt;
-        }
-        return *yes ? std::optional<std::string>(pathToUtf8(latest->png)) : std::nullopt;
-    }
-
-    // Vraća false ako je korisnik zatvorio ulaz (EOF).
-    //   presetPath:     slika koju treba odmah učitati (npr. upravo primljena iz preglednika)
-    //   offerDownloads: birač je otvoren kao fajl – ponudi najnoviji izvoz iz foldera Preuzimanja
-    bool interactiveSession(Prompter& ask, std::ostream& out, std::optional<std::string> presetPath = std::nullopt,
-                            bool offerDownloads = false)
-    {
-        // 1) height mapa
-        Grid2D<double> normalized; // vrijednosti piksela [0, 1]; metri tek kad je poznata skala
-        RasterInfo info;
         Job job;
-        if (!presetPath && offerDownloads)
+        job.inputPath = terrainPath;
+        // Ako se teren ne može pripremiti (svaki rani `return` ispod), stranica to dobija kao grešku.
+        struct BrowserFailure
         {
-            bool eof = false;
-            presetPath = offerLatestExport(ask, out, eof);
-            if (eof)
-                return false;
+            TerrainReceiver* browser;
+            std::string terrain;
+            bool started = false;
+            ~BrowserFailure()
+            {
+                if (browser && !started)
+                    browser->setProgress(browserState("greska", terrain, "teren ili padavine nisu upotrebljivi – detalji su u konzoli"));
+            }
+        } failure{browser, baseNameOf(terrainPath)};
+        if (browser)
+            browser->setProgress(browserState("radi", failure.terrain, "Učitavam teren..."));
+        out << "\nUčitavam teren...\n";
+        LoadedRaster raster;
+        try
+        {
+            raster = loadRaster(terrainPath);
         }
-        while (true)
+        catch (const std::exception& e)
         {
-            std::string path;
-            if (presetPath)
-            {
-                path = *presetPath;
-                presetPath.reset();
-            }
-            else
-            {
-                const auto line = ask.readLine("\nUnesite putanju do heightmape (.png, .jpg, .jpeg; prazno = povratak na meni):");
-                if (!line)
-                    return false;
-                path = console::stripQuotes(*line);
-                if (path.empty())
-                    return true;
-            }
-            out << "\nUčitavam heightmapu...\n";
-            try
-            {
-                LoadedRaster raster = loadRaster(path);
-                info = raster.info;
-                job.inputPath = path;
-                printRasterInfo(out, info);
-                normalized = std::move(raster.normalized);
-                break;
-            }
-            catch (const std::exception& e)
-            {
-                out << "  ! " << e.what() << "\n";
-            }
+            out << "  ! Teren nije učitan: " << e.what() << "\n";
+            return true;
+        }
+        const RasterInfo info = raster.info;
+        printRasterInfo(out, info);
+
+        // Skala terena dolazi isključivo iz metapodataka birača (stvarne visine i razmjera).
+        section(out, "TEREN");
+        const auto meta = findTerrainMetadata(out, job.inputPath, info, {});
+        if (!meta)
+        {
+            out << "  ! Teren nema upotrebljive metapodatke (" << pathToUtf8(terrainMetadataSidecar(pathFromUtf8(terrainPath)).filename())
+                << "); odaberite teren ponovo na karti.\n";
+            return true;
+        }
+        job.scale = meta->scale;
+        if (const std::string problem = job.scale.validate(); !problem.empty())
+        {
+            out << "  ! " << problem << "\n";
+            return true;
         }
 
-        // 2) skala terena: iz metapodataka birača terena (ako postoje i korisnik ih prihvati), inače ručno
-        section(out, "KONFIGURACIJA TERENA");
-        bool scaleFromMetadata = false;
-        if (const auto meta = findTerrainMetadata(out, job.inputPath, info, {}))
+        // 3) kiša i oblak – uneseni u pregledniku (<ime>.kisa.json), u konzoli se ništa ne pita
+        section(out, "KIŠA I OBLAK (iz preglednika)");
+        try
         {
-            const auto use = ask.askYesNo("Koristiti ove vrijednosti terena?", true);
-            if (!use)
-                return false;
-            if (*use)
+            const RainSettings rain = loadRainSettings(rainSettingsSidecar(pathFromUtf8(terrainPath)));
+            if (const std::string areaProblem = applyRainSettings(rain, job.config, info.width, info.height); !areaProblem.empty())
             {
-                job.scale = meta->scale;
-                job.invert = false; // birač uvijek pravi crno = najniže
-                scaleFromMetadata = true;
-                out << "Skala terena je preuzeta iz metapodataka (ništa se ne unosi ručno).\n";
+                out << "  ! " << areaProblem << "\n";
+                return true;
             }
         }
-        if (!scaleFromMetadata)
+        catch (const std::exception& e)
         {
-            out << "(Slika ne čuva stvarne dimenzije terena; ove vrijednosti su pretpostavke modela.)\n";
-            while (true)
-            {
-                const auto cell = ask.askNumber("Veličina ćelije u metrima (širina terena u metrima / broj piksela)",
-                                                TerrainScale::kDefaultCellSizeMeters, positive);
-                if (!cell)
-                    return false;
-                const auto lo = ask.askNumber("Minimalna visina u metrima (crni piksel)", TerrainScale::kDefaultMinElevationMeters);
-                if (!lo)
-                    return false;
-                const auto hi = ask.askNumber("Maksimalna visina u metrima (bijeli piksel)", TerrainScale::kDefaultMaxElevationMeters);
-                if (!hi)
-                    return false;
-                job.scale.cellSizeMeters = *cell;
-                job.scale.minElevationMeters = *lo;
-                job.scale.maxElevationMeters = *hi;
-                const std::string problem = job.scale.validate();
-                if (problem.empty())
-                    break;
-                out << "  ! " << problem << "\n";
-            }
-            const auto invert = ask.askYesNo("Invertovati heightmapu (bijelo = najniže)?", false);
-            if (!invert)
-                return false;
-            job.invert = *invert;
+            out << "  ! Podaci o padavinama nisu upotrebljivi: " << e.what() << "\n";
+            return true;
         }
-
-        // 3) kiša
-        section(out, "KONFIGURACIJA KIŠE");
-        const auto rain = ask.askNumber("Ukupna količina kiše (L/m2 = mm)", std::nullopt, [](double v) -> std::optional<std::string> {
-            return validateRainfallInput(v, 1.0);
-        });
-        if (!rain)
-            return false;
-        const auto hours = ask.askNumber("Trajanje kiše (sati)", std::nullopt, [&](double v) -> std::optional<std::string> {
-            return validateRainfallInput(*rain, v);
-        });
-        if (!hours)
-            return false;
-        job.config.rainfall.totalMillimeters = *rain;
-        job.config.rainfall.durationHours = *hours;
-        out << "Prosječni intenzitet: " << num(job.config.rainfall.intensityMillimetersPerHour()) << " mm/h\n";
-        const auto runoff = ask.askNumber("Period oticanja nakon kiše, bez padavina (sati)", 0.0, nonNegative);
-        if (!runoff)
-            return false;
-        job.config.runoffHours = *runoff;
-        const auto boundary = ask.askChoice("Rubni uslov (zatvoren = zidovi, otvoren = voda može napustiti mapu)", "zatvoren",
-                                            "otvoren", "zatvoren", "closed", "open");
-        if (!boundary)
-            return false;
-        job.config.flow.boundary = (*boundary == "otvoren") ? BoundaryCondition::Open : BoundaryCondition::Closed;
+        out << "Kiša: " << num(job.config.rainfall.totalMillimeters) << " L/m2 za " << num(job.config.rainfall.durationHours)
+            << " h (" << num(job.config.rainfall.intensityMillimetersPerHour()) << " mm/h), oblak: " << job.config.rainArea.describe()
+            << "\n";
 
         const std::string problem = job.config.validate();
         if (!problem.empty())
@@ -683,17 +719,11 @@ namespace
             return true;
         }
 
-        const Heightmap map = makeHeightmap(normalized, job.scale, job.invert, baseNameOf(job.inputPath));
+        const Heightmap map = makeHeightmap(raster.normalized, job.scale, false, baseNameOf(job.inputPath));
         printSummary(out, job, info);
-        const auto start = ask.askYesNo("\nPokrenuti simulaciju?", std::nullopt);
-        if (!start)
-            return false;
-        if (!*start)
-        {
-            out << "Simulacija je otkazana.\n";
-            return true;
-        }
-        runJob(job, map, info, out);
+        failure.started = true;
+        runJob(job, map, info, out, browser); // pokrenuto dugmetom „Pokreni simulaciju“ u pregledniku
+
         return true;
     }
 
@@ -701,9 +731,12 @@ namespace
     {
         Prompter ask(std::cin, std::cout);
         printBanner(std::cout);
+        // Lokalni server za birač radi u pozadinskoj dretvi dok je program otvoren: stranica preko njega šalje
+        // teren i prati napredak simulacije, i dok glavna dretva računa.
+        TerrainReceiver server;
         while (true)
         {
-            std::cout << "\n[1] Odaberi teren na karti (otvara preglednik)\n[2] Učitaj heightmapu iz fajla\n[3] Izlaz\n\n";
+            std::cout << "\n[1] Odaberi teren na karti (otvara preglednik)\n[2] Izlaz\n\n";
             const auto choice = ask.readLine("Odaberite opciju:");
             if (!choice)
                 return 0;
@@ -714,42 +747,47 @@ namespace
                 if (!html)
                 {
                     std::cout << "  ! Nije pronađen tools/terrain_picker.html (tražen u folderu programa i tekućem folderu).\n"
-                                 "    Pokrenite program iz projekta ili odaberite opciju 2.\n";
+                                 "    Pokrenite program iz foldera projekta.\n";
                     continue;
                 }
-                bool eof = false, pageOpened = false;
-                const auto received = receiveFromBrowser(ask, std::cout, *html, eof, pageOpened);
-                if (eof)
-                    return 0;
-                if (received)
+                if (!server.running())
                 {
-                    if (!interactiveSession(ask, std::cout, *received))
+                    if (const std::string error = server.start(*html); !error.empty())
+                    {
+                        std::cout << "\n  ! Lokalni server za birač terena nije pokrenut (" << error << ").\n";
+                        continue;
+                    }
+                    server.startBackground();
+                }
+                const bool pageOpened = openUrl(server.url());
+                std::cout << "\n" << (pageOpened ? "Otvaram birač terena u pregledniku:" : "  ! Preglednik se nije otvorio automatski. Otvorite ovu adresu:")
+                          << "\n  " << server.url() << "\n\n"
+                          << "Odaberite područje i kliknite „Generiši teren“, pa na pregledu terena nacrtajte oblak, upišite\n"
+                          << "padavine i kliknite „Pokreni simulaciju“ – sve stiže u program automatski, a napredak\n"
+                          << "simulacije se prikazuje na istoj stranici.\n";
+                while (true) // nakon simulacije u istoj kartici može se odmah odabrati sljedeći teren
+                {
+                    bool eof = false;
+                    const auto received = receiveFromBrowser(ask, std::cout, server, eof);
+                    if (eof)
                         return 0;
-                    continue;
+                    if (!received)
+                        break;
+                    server.setBusy(true);
+                    const bool more = interactiveSession(std::cout, *received, &server);
+                    server.setBusy(false);
+                    if (!more)
+                        return 0;
+                    std::cout << "\nU pregledniku možete odabrati sljedeći teren (ili pritisnite Enter za povratak u meni).\n";
                 }
-                // Rezerva: stranica kao lokalni fajl + ručno preuzimanje (server nije pokrenut ili je korisnik odustao).
-                if (!pageOpened)
-                {
-                    if (openInBrowser(*html))
-                        std::cout << "\nOtvaram birač terena kao fajl: " << pathToUtf8(*html) << "\n";
-                    else
-                        std::cout << "\n  ! Preglednik se nije mogao otvoriti automatski. Otvorite ručno fajl:\n    " << pathToUtf8(*html) << "\n";
-                }
-                if (!interactiveSession(ask, std::cout, std::nullopt, true))
-                    return 0;
             }
-            else if (c == "2")
-            {
-                if (!interactiveSession(ask, std::cout))
-                    return 0;
-            }
-            else if (c == "3" || c == "q" || c == "exit" || c == "izlaz")
+            else if (c == "2" || c == "q" || c == "exit" || c == "izlaz")
             {
                 std::cout << "Doviđenja.\n";
                 return 0;
             }
             else
-                std::cout << "  ! Nepoznata opcija \"" << c << "\". Odaberite 1, 2 ili 3.\n";
+                std::cout << "  ! Nepoznata opcija \"" << c << "\". Odaberite 1 ili 2.\n";
         }
     }
 
@@ -759,19 +797,20 @@ namespace
         const SimulationConfig d;
         out << kProgramVersion << "\n\n"
             << "Upotreba:\n"
-            << "  prs_erosion                          interaktivni meni\n"
+            << "  prs_erosion                          interaktivni meni (teren se bira na karti u pregledniku)\n"
             << "  prs_erosion --input FAJL --rain MM --hours H [opcije]\n\n"
             << "Obavezno u načinu komandne linije:\n"
-            << "  --input FAJL        heightmapa (.png, .jpg, .jpeg); crno = najniže, bijelo = najviše\n"
+            << "  --input FAJL        teren iz birača terena (npr. tereni/<ime>.png); uz njega mora postojati\n"
+            << "                      <ime>.terrain.json sa skalom terena (nema ručnog unosa skale)\n"
             << "  --rain MM           ukupna količina kiše u L/m2 (= mm), >= 0\n"
-            << "  --hours H           trajanje kiše u satima, > 0\n\n"
-            << "Skala terena (pretpostavke modela; ako uz sliku postoji <ime>.terrain.json iz birača terena,\n"
-            << "tools/terrain_picker.html, uzima se iz njega, a zadane opcije --cell/--min/--max imaju prednost):\n"
-            << "  --terrain-json F    metapodaci terena iz birača (zadano: <ime slike>.terrain.json pored slike)\n"
-            << "  --cell M            veličina ćelije u metrima      [zadano " << TerrainScale::kDefaultCellSizeMeters << "]\n"
-            << "  --min M             visina crnog piksela (m)       [zadano " << TerrainScale::kDefaultMinElevationMeters << "]\n"
-            << "  --max M             visina bijelog piksela (m)     [zadano " << TerrainScale::kDefaultMaxElevationMeters << "]\n"
-            << "  --invert            bijelo = najniže\n\n"
+            << "  --hours H           trajanje kiše u satima, > 0\n"
+            << "  (ili umjesto --rain/--hours) --rain-config F   padavine i oblak iz birača terena (<ime>.kisa.json)\n\n"
+            << "Teren:\n"
+            << "  --terrain-json F    metapodaci terena iz birača (zadano: <ime slike>.terrain.json pored slike)\n\n"
+            << "Kiša:\n"
+            << "  --rain-config F     <ime>.kisa.json iz birača: količina, trajanje, oticanje, rubni uslov i oblak\n"
+            << "  --cloud OBLIK:x0,y0,x1,y1  oblak (kiša samo ispod njega); OBLIK = ellipse/elipsa ili rectangle/pravougaonik,\n"
+            << "                      koordinate u pikselima height mape (okvir oblaka); zadano: kiša na cijelu mapu\n\n"
             << "Simulacija:\n"
             << "  --runoff H          period oticanja nakon kiše, bez padavina (sati) [zadano 0]\n"
             << "  --boundary B        closed | open (ili zatvoren | otvoren)  [zadano closed]\n"
@@ -787,10 +826,16 @@ namespace
             << "  --no-erosion        samo tok vode\n"
             << "  --no-settle         ne taloži preostali suspendovani sediment na kraju\n"
             << "  --courant C         Courantov broj (0, 1]          [zadano " << d.flow.courantNumber << "]\n"
-            << "  --max-dt S          najveći vremenski korak (s)    [zadano " << d.flow.maxTimeStepSeconds << "]\n\n"
+            << "  --max-dt S          najveći vremenski korak (s)    [zadano " << d.flow.maxTimeStepSeconds << "]\n"
+            << "  --max-froude F      granica brzine vode u Froudeovim brojevima, 0 = bez granice [zadano " << d.flow.maxFroudeNumber << "]\n"
+            << "  --wave-depth-cap H  dubina (m) iznad koje se brzina talasa ne povećava, 0 = bez granice [zadano " << d.flow.waveDepthCapMeters << "]\n"
+            << "  --local-dt          PROTOTIP: lokalni vremenski korak po blokovima (voda i sediment se čuvaju)\n"
+            << "  --lts-block N       veličina bloka u ćelijama      [zadano " << d.localStepping.blockSize << "]\n"
+            << "  --lts-levels K      najveći nivo (korak bloka do 2^K puta finiji) [zadano " << d.localStepping.maxLevel << "]\n\n"
             << "Izlaz:\n"
             << "  --out FOLDER        izlazni folder                 [zadano output/<ime ulaza>]\n"
             << "  --csv               dodatno upiši erodirane visine kao CSV (17 značajnih cifara)\n"
+            << "  --no-render         ne otvaraj renderer na kraju (samo fajlovi; za skripte)\n"
             << "  --help, --version\n\n"
             << "Izlazni kodovi: 0 uspjeh, 1 neispravni argumenti, 2 heightmapa nije učitana, 3 simulacija nije uspjela/prekinuta, 4 izvoz nije uspio.\n";
     }
@@ -802,7 +847,9 @@ namespace
         bool version = false;
         bool rainGiven = false;
         bool hoursGiven = false;
-        bool cellGiven = false, minGiven = false, maxGiven = false; // eksplicitna skala ima prednost nad metapodacima
+        bool cloudGiven = false; // --cloud (ima prednost pred oblakom iz --rain-config)
+        double localBlock = 16.0;  // --lts-block (cijeli broj)
+        double localLevels = 6.0;  // --lts-levels (cijeli broj)
     };
 
     // Vraća poruku greške ili prazan string.
@@ -813,9 +860,6 @@ namespace
             {"--rain", &job.config.rainfall.totalMillimeters},
             {"--hours", &job.config.rainfall.durationHours},
             {"--runoff", &job.config.runoffHours},
-            {"--cell", &job.scale.cellSizeMeters},
-            {"--min", &job.scale.minElevationMeters},
-            {"--max", &job.scale.maxElevationMeters},
             {"--manning", &job.config.flow.manningN},
             {"--infiltration", &job.config.flow.infiltrationMillimetersPerHour},
             {"--evaporation", &job.config.flow.evaporationMillimetersPerHour},
@@ -827,6 +871,10 @@ namespace
             {"--erodible-depth", &job.config.erosion.erodibleDepthMeters},
             {"--courant", &job.config.flow.courantNumber},
             {"--max-dt", &job.config.flow.maxTimeStepSeconds},
+            {"--max-froude", &job.config.flow.maxFroudeNumber},
+            {"--wave-depth-cap", &job.config.flow.waveDepthCapMeters},
+            {"--lts-block", &cl.localBlock},
+            {"--lts-levels", &cl.localLevels},
         };
         for (std::size_t i = 1; i < args.size(); ++i)
         {
@@ -840,15 +888,50 @@ namespace
                 cl.help = true;
             else if (a == "--version")
                 cl.version = true;
-            else if (a == "--invert")
-                job.invert = true;
+            else if (a == "--no-render")
+                job.render = false;
+            else if (a == "--cell" || a == "--min" || a == "--max" || a == "--invert")
+                return "Opcija " + a + " više ne postoji: skala terena dolazi iz metapodataka birača terena (<ime>.terrain.json).";
             else if (a == "--csv")
                 job.writeCsv = true;
+            else if (a == "--local-dt")
+                job.config.localStepping.enabled = true;
             else if (a == "--no-erosion")
                 job.config.erosion.enabled = false;
             else if (a == "--no-settle")
                 job.config.erosion.settleSuspendedSedimentAtEnd = false;
-            else if (a == "--input" || a == "--out" || a == "--boundary" || a == "--terrain-json")
+            else if (a == "--cloud")
+            {
+                const auto v = needValue();
+                if (!v)
+                    return "Opcija --cloud traži vrijednost (npr. ellipse:10,20,200,150).";
+                const std::size_t colon = v->find(':');
+                const auto shape = parseRainShape(colon == std::string::npos ? *v : v->substr(0, colon));
+                if (!shape)
+                    return "--cloud: nepoznat oblik (ellipse/elipsa, rectangle/pravougaonik, everywhere/cijela).";
+                job.config.rainArea = RainArea{};
+                job.config.rainArea.shape = *shape;
+                if (*shape != RainArea::Shape::Everywhere)
+                {
+                    double c[4] = {};
+                    std::string rest = colon == std::string::npos ? std::string{} : v->substr(colon + 1);
+                    for (int k = 0; k < 4; ++k)
+                    {
+                        const std::size_t comma = rest.find(k < 3 ? ',' : '\0');
+                        const auto value = console::parseNumber(rest.substr(0, comma));
+                        if (!value)
+                            return "--cloud: koordinate moraju biti 4 broja x0,y0,x1,y1 (npr. ellipse:10,20,200,150).";
+                        c[k] = *value;
+                        rest = comma == std::string::npos ? std::string{} : rest.substr(comma + 1);
+                    }
+                    job.config.rainArea.x0 = c[0];
+                    job.config.rainArea.y0 = c[1];
+                    job.config.rainArea.x1 = c[2];
+                    job.config.rainArea.y1 = c[3];
+                }
+                cl.cloudGiven = true;
+            }
+            else if (a == "--input" || a == "--out" || a == "--boundary" || a == "--terrain-json" || a == "--rain-config")
             {
                 const auto v = needValue();
                 if (!v)
@@ -859,6 +942,8 @@ namespace
                     job.outputDirectory = console::stripQuotes(*v);
                 else if (a == "--terrain-json")
                     job.terrainJson = console::stripQuotes(*v);
+                else if (a == "--rain-config")
+                    job.rainJson = console::stripQuotes(*v);
                 else if (*v == "closed" || *v == "zatvoren")
                     job.config.flow.boundary = BoundaryCondition::Closed;
                 else if (*v == "open" || *v == "otvoren")
@@ -877,13 +962,12 @@ namespace
                 *it->second = *parsed;
                 cl.rainGiven |= (a == "--rain");
                 cl.hoursGiven |= (a == "--hours");
-                cl.cellGiven |= (a == "--cell");
-                cl.minGiven |= (a == "--min");
-                cl.maxGiven |= (a == "--max");
             }
             else
                 return "Nepoznata opcija: " + a + " (pogledajte --help)";
         }
+        job.config.localStepping.blockSize = static_cast<int>(std::lround(cl.localBlock));
+        job.config.localStepping.maxLevel = static_cast<int>(std::lround(cl.localLevels));
         return {};
     }
 
@@ -907,9 +991,9 @@ namespace
             return 0;
         }
         Job& job = cl.job;
-        if (job.inputPath.empty() || !cl.rainGiven || !cl.hoursGiven)
+        if (job.inputPath.empty() || (job.rainJson.empty() && (!cl.rainGiven || !cl.hoursGiven)))
         {
-            std::cerr << "GREŠKA: komandna linija traži --input, --rain i --hours (ili pokrenite program bez argumenata).\n";
+            std::cerr << "GREŠKA: komandna linija traži --input i --rain s --hours (ili --rain-config), ili pokrenite program bez argumenata.\n";
             return 1;
         }
         if (const auto rainProblem = validateRainfallInput(job.config.rainfall.totalMillimeters, job.config.rainfall.durationHours))
@@ -938,36 +1022,52 @@ namespace
         const RasterInfo info = raster.info;
         printRasterInfo(std::cout, info);
 
-        // Skala terena: eksplicitne opcije --cell/--min/--max imaju prednost; ostalo dolazi iz metapodataka birača terena
-        // (--terrain-json, ili <ime>.terrain.json pored slike kad nijedna od tri opcije nije zadana), inače su zadane vrijednosti.
-        const bool anyScaleOption = cl.cellGiven || cl.minGiven || cl.maxGiven;
-        if (!job.terrainJson.empty() || !anyScaleOption)
+        // Padavine i oblak iz birača (--rain-config); --rain, --hours i --cloud iz komandne linije imaju prednost.
+        if (!job.rainJson.empty())
         {
-            std::string metaError;
-            if (const auto meta = findTerrainMetadata(std::cout, job.inputPath, info, job.terrainJson, &metaError))
+            try
             {
-                if (!cl.cellGiven)
-                    job.scale.cellSizeMeters = meta->scale.cellSizeMeters;
-                if (!cl.minGiven)
-                    job.scale.minElevationMeters = meta->scale.minElevationMeters;
-                if (!cl.maxGiven)
-                    job.scale.maxElevationMeters = meta->scale.maxElevationMeters;
-                std::cout << "Skala terena je preuzeta iz metapodataka"
-                          << ((cl.cellGiven || cl.minGiven || cl.maxGiven) ? " (zadane opcije --cell/--min/--max imaju prednost)" : "")
-                          << ".\n";
+                const RainSettings rain = loadRainSettings(pathFromUtf8(job.rainJson));
+                const SimulationConfig given = job.config;
+                applyRainSettings(rain, job.config, info.width, info.height);
+                if (cl.rainGiven)
+                    job.config.rainfall.totalMillimeters = given.rainfall.totalMillimeters;
+                if (cl.hoursGiven)
+                    job.config.rainfall.durationHours = given.rainfall.durationHours;
+                if (cl.cloudGiven)
+                    job.config.rainArea = given.rainArea;
             }
-            else if (!job.terrainJson.empty())
+            catch (const std::exception& e)
             {
-                std::cerr << "GREŠKA: " << metaError << "\n";
+                std::cerr << "GREŠKA: " << e.what() << "\n";
                 return 1;
             }
         }
+        if (const std::string areaProblem = job.config.rainArea.validate(info.width, info.height); !areaProblem.empty())
+        {
+            std::cerr << "GREŠKA: " << areaProblem << "\n";
+            return 1;
+        }
+
+        // Skala terena dolazi isključivo iz metapodataka birača terena (--terrain-json ili <ime>.terrain.json pored slike).
+        std::string metaError;
+        const auto meta = findTerrainMetadata(std::cout, job.inputPath, info, job.terrainJson, &metaError);
+        if (!meta)
+        {
+            std::cerr << "GREŠKA: " << (metaError.empty() ? "uz teren nema upotrebljivih metapodataka (" +
+                                                                 pathToUtf8(terrainMetadataSidecar(pathFromUtf8(job.inputPath)).filename()) +
+                                                                 "); teren odaberite na karti (prs_erosion bez argumenata)"
+                                                           : metaError)
+                      << "\n";
+            return 1;
+        }
+        job.scale = meta->scale;
         if (const std::string scaleProblem = job.scale.validate(); !scaleProblem.empty())
         {
             std::cerr << "GREŠKA: " << scaleProblem << "\n";
             return 1;
         }
-        const Heightmap map = makeHeightmap(raster.normalized, job.scale, job.invert, baseNameOf(job.inputPath));
+        const Heightmap map = makeHeightmap(raster.normalized, job.scale, false, baseNameOf(job.inputPath));
         printSummary(std::cout, job, info);
         return runJob(job, map, info, std::cout);
     }

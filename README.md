@@ -5,12 +5,18 @@ Seminarski projekat iz predmeta **Paralelni računarski sistemi** (ETF Sarajevo)
 `prs_erosion` je **konzolni simulator hidrauličke erozije terena** zasnovan na **metodi virtuelnih cijevi**
 (Virtual Pipes / hydrostatic pipe model; Mei, Decaudin, Hu 2007; Šťava i dr. 2008). Teren se **odabere na karti
 svijeta** (stvarne visine i razmjera se preuzimaju automatski) ili učita iz height mape (PNG ili JPEG). Korisnik
-zatim unese ukupnu količinu kiše u L/m² i trajanje u satima, a program numerički simulira tok vode, eroziju,
+zatim u pregledniku na pregledu terena **nacrta oblak** (površinu na koju pada kiša) i unese ukupnu količinu kiše u
+L/m² i trajanje u satima, a program numerički simulira tok vode, eroziju,
 transport i taloženje sedimenta i zapiše **erodiranu height mapu** – istih dimenzija i u istoj visinskoj skali, sa
 stvarno promijenjenim visinama terena.
 
-Ovo je **faza 2: serijska implementacija** (bez OpenMP-a, SIMD intrinsics, dretvi i GPU-a). Ranija implementacija
-(faza 1, CPU benchmark SIMD/OpenMP varijanti `prs_swe`) je zamijenjena ovom – vidi [odjeljak 13](#13-razlike-u-odnosu-na-fazu-1).
+Ovo je **faza 2** (simulator erozije; ranija faza 1, CPU benchmark `prs_swe`, zamijenjena je ovim – vidi
+[odjeljak 13](#13-razlike-u-odnosu-na-fazu-1)). Petlje po ćelijama su paralelizovane pomoću **OpenMP-a**
+(`#pragma omp parallel for` + `omp simd`), a najskuplje petlje metode virtuelnih cijevi imaju i ručnu **AVX2**
+verziju (4 broja odjednom); rezultat je **bit-identičan za bilo koji broj niti** i sa ili bez AVX2. Objašnjenje
+ubrzanja s primjerima i mjerenjima: **[docs/UBRZANJE.md](docs/UBRZANJE.md)**. Broj niti se
+ograničava varijablom `OMP_NUM_THREADS` (npr. `set OMP_NUM_THREADS=1` za serijsko izvršavanje); sa
+`-DPRS_ENABLE_OPENMP=OFF` program se gradi i radi serijski. Mreže manje od 16384 ćelija ostaju serijske.
 
 Detaljno objašnjenje modela za odbranu: **[docs/ALGORITHM_EXPLANATION.md](docs/ALGORITHM_EXPLANATION.md)**.
 
@@ -39,7 +45,7 @@ Detaljno objašnjenje modela za odbranu: **[docs/ALGORITHM_EXPLANATION.md](docs/
 ```
 teren s karte (birač u pregledniku) ──┐  PNG + .terrain.json (stvarna razmjera i visine u metrima)
   ili height mapa iz fajla (PNG/JPEG) ┤
-kiša: L/m² i sati ────────────────────┼─► voda teče kroz virtuelne cijevi ─► erozija ─► transport ─► depozicija
+kiša i oblak (u pregledniku) ─────────┼─► voda teče kroz virtuelne cijevi ─► erozija ─► transport ─► depozicija
 skala: m/piksel, min/max (ako nije ───┘          (adaptivni korak Δt, fizičko vrijeme: npr. 5 h = 18000 s)
        došla s karte)                                              │
                                                                    ▼
@@ -47,7 +53,8 @@ skala: m/piksel, min/max (ako nije ───┘          (adaptivni korak Δt, f
 ```
 
 - **Ulaz:** teren odabran na karti (meni **[1]**) ili height mapa `.png` / `.jpg` / `.jpeg` (crno = najniže,
-  bijelo = najviše), ukupna kiša [L/m²], trajanje kiše [h], opcioni period oticanja bez kiše [h]. Fizička skala
+  bijelo = najviše), oblak (elipsa, pravougaonik ili cijela mapa – kiša pada samo ispod njega), ukupna kiša
+  [L/m²], trajanje kiše [h], opcioni period oticanja bez kiše [h] i rubni uslov – sve se unosi u pregledniku. Fizička skala
   (veličina ćelije, min/max visina) dolazi s karte ili je zadaje korisnik.
 - **Izlaz:** `<ime>_eroded.png` – ista height mapa nakon erozije (16 bita, iste dimenzije i orijentacija, ista
   visinska skala kao ulaz), plus vizualizacije, sirovi podaci i izvještaj s bilansima vode i materijala.
@@ -99,14 +106,15 @@ cmake --build build -j
 
 ## 3. Pokretanje simulacije
 
-Program se pokreće **iz korijena projekta** (rezultati idu u `output/<ime_mape>/`). Teren se može dobiti na tri
-načina:
+Program se pokreće **iz korijena projekta** (rezultati idu u `output/<ime_mape>/`). Ručnog učitavanja height mape i
+unosa njenih metapodataka (veličina ćelije, min/max visina, invertovanje) **više nema**: teren se bira na karti, a
+njegova skala uvijek dolazi iz metapodataka birača (`<ime>.terrain.json`). **Izlaz programa je prozor renderera** s
+erodiranim terenom (vidi [odjeljak 3.1](#31-izlaz-kroz-renderer)); fajlovi u `output/` se i dalje upisuju.
 
 | Način | Kako | Skala terena |
 |---|---|---|
-| **[1] Karta** (preporučeno) | program otvori birač u pregledniku, teren stiže automatski | automatski (`.terrain.json`) |
-| **[2] Fajl** | putanja do PNG/JPEG height mape | iz `.terrain.json` pored slike, inače se unosi |
-| **Komandna linija** | `--input … --rain … --hours …` | iz `.terrain.json` ili `--cell/--min/--max` |
+| **[1] Karta** (interaktivno) | program otvori birač u pregledniku; teren, oblak i padavine stižu automatski | automatski (`.terrain.json`, `.kisa.json`) |
+| **Komandna linija** | `--input tereni/<ime>.png --rain-config tereni/<ime>.kisa.json` ili `--rain … --hours … [--cloud …]` | obavezno `<ime>.terrain.json` pored slike |
 
 ### Odabir terena na karti (birač terena)
 
@@ -116,20 +124,28 @@ na karti**:
 1. Program pokrene mali **lokalni server** (samo `127.0.0.1`, nije dostupan s mreže) i otvori birač u pregledniku na
    adresi `http://127.0.0.1:<port>/?token=<nasumični token>`. Na vrhu stranice piše „Povezano s programom“.
 2. Pronađi mjesto (pretraga ili pomjeranje karte) i **nacrtaj pravougaonik** ili uzmi „Koristi trenutni pogled“.
-3. Izaberi najveću dimenziju slike (zadano 512 px) i klikni **Generiši teren**. Stranica preuzme visinske pločice,
-   napravi 16-bitni PNG i metapodatke i **sama ih pošalje programu** – ništa se ne preuzima ručno.
-4. Program ih spremi u `tereni/<ime>.png` i `tereni/<ime>.terrain.json`, učita, ispiše metapodatke (veličina ćelije,
-   najniža i najviša visina u metrima, koordinate) i pita samo `Koristiti ove vrijednosti terena? [D/n]`. Ostaje kiša.
+3. Izaberi najveću dimenziju slike (zadano 512 px) i klikni **Generiši teren**. Stranica preuzme visinske pločice i
+   napravi 16-bitni PNG i metapodatke, pa prikaže sjenčeni **pregled terena** (korak 4).
+4. **Oblak i padavine.** Na pregledu terena **povuci mišem** – nacrta se oblak (elipsa ili pravougaonik; „Cijela mapa“
+   = kiša svuda). Kiša pada **samo na ćelije ispod oblaka** (ćelija je pod oblakom ako joj je središte unutar oblika).
+   Ispod pregleda upiši ukupnu količinu kiše [L/m² = mm], trajanje [h], oticanje nakon kiše [h] i rubni uslov;
+   stranica odmah pokaže površinu oblaka (km², % mape), intenzitet [mm/h] i ukupnu zapreminu vode [m³] i odbije
+   neispravan unos (negativna kiša, trajanje 0, oblak izvan terena).
+5. Klikni **Pokreni simulaciju**: stranica pošalje programu teren, metapodatke i padavine (`<ime>.kisa.json`).
+   Program ih spremi u `tereni/` (`.png`, `.terrain.json`, `.kisa.json`), ispiše sažetak i **odmah pokrene
+   simulaciju** – u konzoli se ništa ne unosi.
+6. **Napredak se prati u pregledniku** (odjeljak „5. Napredak simulacije“): traka napretka, simulirano vrijeme,
+   broj koraka i Δt, proteklo i procijenjeno preostalo vrijeme, broj niti; na kraju sažetak (erodirano/istaloženo,
+   folder s rezultatima). Stranica to čita sa `GET /progress` svakih ~0,7 s; server odgovara iz pozadinske dretve,
+   pa radi i dok glavna dretva računa. U konzoli ostaju samo trajni redovi na svakih 5 %. Nakon simulacije u istoj
+   kartici se može odmah odabrati sljedeći teren.
 
-Dok program čeka preglednik, **Enter** prekida čekanje; tada se koristi rezervni način: preuzmi oba fajla
-(„Preuzmi oba fajla“), vrati se u program i pritisni Enter – program nađe najnoviji izvoz u folderu Preuzimanja.
-Isti rezervni način se koristi ako se lokalni server ne može pokrenuti. Upload bez ispravnog tokena ili s tuđim
+Dok program čeka preglednik, **Enter** prekida čekanje i vraća u meni. Dok simulacija radi, novi upload se odbija (409). Upload bez ispravnog tokena ili s tuđim
 `Host` zaglavljem server odbija, a ime fajla iz preglednika se čisti (nema izlaska iz foldera `tereni/`).
 
-Isto vrijedi za opciju **[2]** i za komandnu liniju: ako pored slike postoji `<ime>.terrain.json`, skala se učita iz
-njega (`--terrain-json FAJL` navodi drugi fajl; zadane opcije `--cell/--min/--max` imaju prednost). Ako je slika
-kasnije **smanjena** (isti omjer stranica), veličina ćelije se sama preračuna; za promijenjen omjer stranica program
-odbija metapodatke i traži ručni unos.
+Isto vrijedi za komandnu liniju: uz sliku mora postojati `<ime>.terrain.json` (`--terrain-json FAJL` navodi drugi
+fajl); bez njega program prijavi grešku i traži da se teren odabere na karti. Ako je slika kasnije **smanjena** (isti
+omjer stranica), veličina ćelije se sama preračuna; za promijenjen omjer stranica program odbija metapodatke.
 
 Kako radi i šta treba znati:
 - **Podaci:** AWS Terrain Tiles (Mapzen), Terrarium pločice – javne, bez ključa. Visina je kodirana u boji piksela,
@@ -144,12 +160,12 @@ Kako radi i šta treba znati:
 - **Treba internet** (karta, pločice). Pretraga mjesta koristi Nominatim. Atribucija se prikazuje na stranici i upisuje u
   JSON: „SRTM data courtesy of the U.S. Geological Survey“, „Produced using Copernicus data and information funded by
   the European Union - EU-DEM layers“, Mapzen/AWS Terrain Tiles, © OpenStreetMap contributors.
-- Ako program ne može sam otvoriti preglednik, ispiše adresu `http://127.0.0.1:…`; otvori je ručno. Stranica radi i
-  otvorena dvoklikom kao fajl – tada se fajlovi preuzimaju ručno (opcija [2]).
+- Ako program ne može sam otvoriti preglednik, ispiše adresu `http://127.0.0.1:…`; otvori je ručno. Ako lokalni server
+  ne može da se pokrene, program to prijavi i vraća se u meni.
 
-### Iz fajla (interaktivno)
+### Primjer interaktivne sesije
 
-Sva pitanja i poruke su na bosanskom. Prazan unos (Enter) uzima zadanu vrijednost u uglastoj zagradi.
+Sve poruke su na bosanskom. U konzoli se bira samo opcija menija; sve ostalo se unosi u pregledniku.
 
 ```
 ================================================
@@ -158,52 +174,44 @@ Sva pitanja i poruke su na bosanskom. Prazan unos (Enter) uzima zadanu vrijednos
 ================================================
 
 [1] Odaberi teren na karti (otvara preglednik)
-[2] Učitaj heightmapu iz fajla
-[3] Izlaz
+[2] Izlaz
 
 Odaberite opciju:
-> 2
+> 1
 
-Unesite putanju do heightmape (.png, .jpg, .jpeg; prazno = povratak na meni):
-> assets/heightmaps/primjer_1/height-map-input-try-1-height-map-16bit-texturemap-app-2026-11-08.png
+Otvaram birač terena u pregledniku:
+  http://127.0.0.1:52155/?token=…
 
+Čekam teren iz preglednika... (Enter = odustani)
+
+Teren je primljen iz preglednika (312 KB) i spremljen:
+  tereni/teren_N43.707_E018.266_512x512.png
+  tereni/teren_N43.707_E018.266_512x512.terrain.json
+  tereni/teren_N43.707_E018.266_512x512.kisa.json
+
+Učitavam teren...
 Heightmapa je uspješno učitana!
 
-Rezolucija: 412 x 221 (nije kvadratna)
+Rezolucija: 512 x 512
 Format: PNG
-Broj kanala: 1
 Dubina boje: 16 bita po kanalu
 
 ----------------------------------------
-KONFIGURACIJA TERENA
+TEREN
 ----------------------------------------
-Veličina ćelije u metrima (širina terena u metrima / broj piksela) [zadano: 30]:
-> (Enter)
-Minimalna visina u metrima (crni piksel) [zadano: 0]:
-> (Enter)
-Maksimalna visina u metrima (bijeli piksel) [zadano: 100]:
-> (Enter)
-Invertovati heightmapu (bijelo = najniže)? [d/N]:
-> (Enter)
+Pronađeni metapodaci terena (teren_N43.707_E018.266_512x512.terrain.json):
+  Veličina ćelije: 11.3162 m
+  Visina terena: 1002.97 .. 1901.26 m
 
 ----------------------------------------
-KONFIGURACIJA KIŠE
+KIŠA I OBLAK (iz preglednika)
 ----------------------------------------
-Ukupna količina kiše (L/m2 = mm):
-> 100
-Trajanje kiše (sati):
-> 5
-Prosječni intenzitet: 20 mm/h
-Period oticanja nakon kiše, bez padavina (sati) [zadano: 0]:
-> (Enter)
-Rubni uslov (zatvoren = zidovi, otvoren = voda može napustiti mapu) [zatvoren/otvoren, zadano: zatvoren]:
-> (Enter)
+Kiša: 100 L/m2 za 5 h (20 mm/h), oblak: elipsa x 120.4 .. 391.7, y 98.2 .. 402.9 (ćelije)
 
 ... SAŽETAK SIMULACIJE ...
-Pokrenuti simulaciju? [D/N]:
-> d
+Oblak (gdje pada kiša): elipsa x 120.4 .. 391.7, y 98.2 .. 402.9 (ćelije), 64903 ćelija = 24.8 % mape
 
-Pokrećem simulaciju (napredak se osvježava svakih nekoliko sekundi; prekid: Ctrl+C)...
+Pokrećem simulaciju (napredak se prati u pregledniku; prekid: Ctrl+C)...
 
 Napredak:   5.0% | t = 0.25 / 5.00 h (kiša)    | koraka 342 | dt 2.227 s | proteklo 1.4 s | preostalo ~27.3 s
 ...
@@ -226,25 +234,27 @@ Rezultat je uspješno sačuvan.
 Između pragova od 5 % program svake ~3 s osvježava isti red (znak `\r`), pa se odmah vidi da radi i kolika je procjena
 preostalog vremena, čak i kad jedan prag traje minutama (velike mape, sitne ćelije).
 
-(Skraćen stvarni ispis programa; Linux VM, vidi [odjeljak 11](#11-izmjereni-rezultati).) Neispravan unos
-(tekst, negativna kiša, trajanje 0, NaN…) ne ruši program – ispisuje se razlog i pitanje se ponavlja; prazan unos
-uzima podrazumijevanu vrijednost; decimalni zarez i tačka su dozvoljeni.
+(Skraćen ispis programa.) Neispravan unos (negativna kiša, trajanje 0, oblak izvan terena…) odbija već stranica, a
+program ga provjerava još jednom pri prijemu (server odgovori greškom i stranica je prikaže).
 
 ### Komandna linija (bez pitanja – za skripte i ponovljive eksperimente)
 
 ```bat
 prs_erosion --input assets\heightmaps\primjer_3\mali-otocic-height-map-16bit-texturemap-app-2026-11-08.png --rain 100 --hours 5
-prs_erosion --input teren.png --rain 50 --hours 2 --runoff 1 --cell 10 --min 200 --max 900 --boundary open
-prs_erosion --input teren.jpg --rain 100 --hours 1 --invert --out output\moj_test --csv
+prs_erosion --input tereni\moj_teren.png --rain 50 --hours 2 --runoff 1 --boundary open
+prs_erosion --input tereni\moj_teren.png --rain-config tereni\moj_teren.kisa.json --no-render
+prs_erosion --input tereni\moj_teren.png --rain 80 --hours 1 --cloud ellipse:100,50,300,250
+prs_erosion --input tereni\moj_teren.png --rain 100 --hours 1 --out output\moj_test --csv --no-render
 prs_erosion --help
 ```
 
 | Opcija | Značenje | Podrazumijevano |
 |---|---|---|
-| `--input`, `--rain`, `--hours` | height mapa, ukupna kiša [L/m²], trajanje [h] | obavezno |
-| `--cell`, `--min`, `--max` | veličina ćelije [m], visina crnog i bijelog piksela [m] | 30, 0, 100 |
+| `--input`, `--rain`, `--hours` | teren iz birača (PNG + `.terrain.json`), ukupna kiša [L/m²], trajanje [h] | obavezno |
 | `--terrain-json` | metapodaci iz birača terena (zadano `<ime slike>.terrain.json` pored slike) | – |
-| `--invert` | bijelo = najniže | ne |
+| `--rain-config` | padavine i oblak iz birača (`<ime>.kisa.json`): količina, trajanje, oticanje, rubni uslov, oblak; zamjenjuje `--rain`/`--hours` (koji, ako su navedeni, imaju prednost) | – |
+| `--cloud` | oblak `OBLIK:x0,y0,x1,y1` u pikselima height mape (okvir; `ellipse`/`elipsa`, `rectangle`/`pravougaonik`, `everywhere`) | kiša na cijelu mapu |
+| `--no-render` | ne otvaraj prozor renderera na kraju | renderer se otvara |
 | `--runoff` | period oticanja nakon kiše [h] | 0 |
 | `--boundary` | `closed` (zid) ili `open` (voda i sediment mogu izaći) | closed |
 | `--manning` | Manningov koeficijent n [s/m^(1/3)] | 0.04 |
@@ -254,9 +264,29 @@ prs_erosion --help
 | `--erodible-depth` | debljina erodibilnog sloja [m] (0 = neograničeno) | 5 |
 | `--no-erosion`, `--no-settle` | samo tok vode / bez taloženja preostalog sedimenta na kraju | – |
 | `--courant`, `--max-dt` | Courantov broj, najveći korak [s] | 0.7, 10 |
+| `--wave-depth-cap` | dubina [m] iznad koje se brzina gravitacionog talasa ne povećava (`min(d, H)` u ubrzanju cijevi i u CFL uslovu); duboka jezera inače drže korak cijele mape na 0,2 – 0,4 s. 0 = izvorni model | 4 |
+| `--max-froude` | gornja granica brzine vode, `\|u\| ≤ Fr·√(g d)` (0 = bez granice); sprječava da tanak sloj vode ("vodopad" u suhu ćeliju) skrati vremenski korak do prekida | 5 |
+| `--local-dt` | **eksperimentalno**: lokalni (blokovski) vremenski korak, vidi odjeljak 11.1; u mjerenjima nije brži pri jednakoj tačnosti | isključeno |
+| `--lts-block`, `--lts-levels` | veličina bloka [ćelija] i najveći nivo (korak bloka je 2^nivo · najmanji korak) za `--local-dt` | 16, 6 |
 | `--out`, `--csv` | izlazni folder, dodatni CSV | `output/<ime>` |
 
 Kodovi izlaza: 0 uspjeh, 1 neispravni argumenti, 2 mapa nije učitana, 3 simulacija prekinuta, 4 greška izvoza.
+
+### 3.1 Izlaz kroz renderer
+
+Kad simulacija završi i fajlovi su upisani, program otvara prozor **OpenGL forward renderera**
+([bazman11/opengl-forward-renderer-erosion](https://github.com/bazman11/opengl-forward-renderer-erosion)) s
+erodiranim terenom. Prozor se zatvara običnim zatvaranjem, nakon čega se program vraća u meni.
+
+- Teren se crta renderovim PBR shaderom za teren (zone visina/nagiba, sjene, magla). Visine su **tačno** visine iz
+  simulacije (renderer ne primjenjuje svoje zaglađivanje ni proceduralnu eroziju na ovaj teren).
+- Panel **Terrain** (otvoren prema zadanim postavkama): prebacivanje **Erodirani teren / Original**, način prikaza
+  (teren, teren + erozija, samo erozija/taloženje, visina, nagib, normale), prag pune boje, vertikalno uvećanje.
+- Boje: **crveno = erozija** (teren snižen), **plavo = taloženje** (teren podignut); razlika Δh = poslije − prije.
+- Kamera: WASD + miš, `TAB` oslobađa miš, `X` sakriva panel, `F11` cijeli ekran.
+- `--no-render` isključuje prozor (za skripte i testove); program izgrađen s `-DPRS_WITH_RENDERER=OFF` ga nema uopšte.
+- Zahtjevi: OpenGL 3.3+ (renderer pokušava 4.6 pa niže). Na računaru bez GPU-a/prikaza prozor se ne može otvoriti –
+  program tada ispiše razlog, a rezultati su ipak u `output/`.
 
 ## 4. Kako se učitava height mapa
 
@@ -267,14 +297,14 @@ Kodovi izlaza: 0 uspjeh, 1 neispravni argumenti, 2 mapa nije učitana, 3 simulac
   ITU-R BT.709 (`0.2126 R + 0.7152 G + 0.0722 B`). Alfa kanal se zanemaruje.
 - Visine se interno čuvaju kao `double` u metrima: `h = min + (piksel / maks_vrijednost) · (max − min)`.
   Simulacija se nikad ne radi nad `uint8` pikselima.
-- **Fizička skala:** slika ne zna koliko metara je piksel ni koliki je visinski raspon. Za teren s karte to
-  dolazi iz `.terrain.json`; inače se zadaje (veličina ćelije, minimalna i maksimalna visina), podrazumijevano
-  **30 m po pikselu, 0–100 m** – pretpostavke modela, ne stvarne geografske dimenzije.
+- **Fizička skala:** slika ne zna koliko metara je piksel ni koliki je visinski raspon, pa je program uzima
+  isključivo iz `.terrain.json` (stvarna razmjera i visine s karte). Ručnog unosa nema. Priloženi primjeri u
+  `assets/heightmaps/` imaju uz sebe `.terrain.json` sa pretpostavkom **30 m po pikselu, 0–100 m**.
 - **JPEG** je kompresija s gubicima: artefakti (blokovi 8×8, "zvonjenje" uz ivice) postaju lažne neravnine
   terena koje voda "vidi"; program na to upozorava. Za najbolje rezultate koristiti 16-bitni PNG.
 - Primjeri iz priloga su u [`assets/heightmaps/`](assets/heightmaps/README.md) (412×221, 554×554, 736×736).
 - Solver ne prima putanju do slike nego apstraktni teren (`Heightmap`). Birač terena na karti puni isti objekat
-  preko 16-bitnog PNG-a i `.terrain.json` (veličina ćelije, min/max visina), pa ručni unos skale otpada.
+  preko 16-bitnog PNG-a i `.terrain.json` (veličina ćelije, min/max visina); isti objekat se na kraju prikazuje u rendereru.
 
 ## 5. Kako se interpretiraju padavine
 
@@ -284,7 +314,9 @@ intenzitet = ukupno / trajanje:   100 L/m² za 5 h  →  20 mm/h  =  5.556·10�
 u svakom koraku:  Δd = intenzitet · (dio intervala [t, t+Δt] koji pada u period kiše)
 ```
 
-Kiša je ravnomjerna u prostoru i vremenu. U koraku se dodaje samo voda koja padne **u tom koraku** (nikad
+Kiša je ravnomjerna u vremenu, a u prostoru pada ravnomjerno **ispod oblaka** nacrtanog u pregledniku (maska
+ćelija; bez oblaka – na cijelu mapu). Izvan oblaka ne pada ništa, ali voda iz oblaka teče dalje po terenu.
+Dodana zapremina je `dubina · l² · broj ćelija pod oblakom`. U koraku se dodaje samo voda koja padne **u tom koraku** (nikad
 ukupna količina po koraku ili po satu), pa je zbir tačno jednak unesenoj količini bez obzira na adaptivni korak.
 Trajanje kiše je **simulirano fizičko vrijeme** (5 h = 18000 s), ne vrijeme izvršavanja. Period oticanja je
 **zaseban** parametar i ne skraćuje niti produžava kišu.
@@ -360,9 +392,14 @@ python scripts/visualize_results.py output/planina --save output/planina/figure.
 | Konfiguracija (Windows) | `cmake -S . -B build-vs -G "Visual Studio 17 2022" -A x64` (ili `"Visual Studio 18 2026"`) |
 | Build (Windows) | `cmake --build build-vs --config Release` → `build-vs\Release\prs_erosion.exe`, `prs_erosion_tests.exe` |
 | Konfiguracija + build (Linux/macOS) | `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j` |
-| Ciljevi | `prs_erosion_core` (biblioteka), `prs_erosion` (program), `prs_erosion_tests` (testovi) |
-| Opcije | `PRS_BUILD_TESTS` (ON) |
-| Zastavice | C++20; MSVC `/W4 /EHsc /utf-8 /permissive-`; GCC/Clang `-Wall -Wextra -Wpedantic`; Release optimizacija (`/O2`, `-O3`). **Bez** `/openmp`, `-fopenmp`, `/arch:AVX2`, `-mavx2` |
+| Ciljevi | `prs_erosion_core` (biblioteka), `prs_viewer` (prikaz kroz renderer), `prs_erosion` (program), `prs_erosion_tests` (testovi) |
+| Opcije | `PRS_BUILD_TESTS` (ON), `PRS_WITH_RENDERER` (ON), `PRS_RENDERER_SOURCE_DIR` (prazno = FetchContent), `PRS_RENDERER_GIT_TAG` |
+
+**Renderer:** CMake ga sam preuzme (FetchContent) i izgradi zajedno s programom; prvi build traje duže jer gradi GLFW,
+Assimp i ImGui (zahtijeva CMake ≥ 3.26 i internet; na Linuxu i `libgl-dev` te X11 razvojne pakete). Shaderi renderera se
+kopiraju u `<folder programa>/renderer/`. Za lokalni klon: `-DPRS_RENDERER_SOURCE_DIR=C:/put/do/opengl-forward-renderer-erosion`.
+Bez renderera: `-DPRS_WITH_RENDERER=OFF`.
+| Zastavice | C++20; MSVC `/W4 /EHsc /utf-8 /permissive-`; GCC/Clang `-Wall -Wextra -Wpedantic`; Release optimizacija (`/O2`, `-O3`); OpenMP (`/openmp`, `-fopenmp`) ako je `PRS_ENABLE_OPENMP=ON` (zadano). `/arch:AVX2` (MSVC) ili `-mavx2 -ffp-contract=off` samo za `src/VirtualPipesAvx2.cpp` (ručne AVX2 petlje; program pri pokretanju provjeri procesor, `PRS_SIMD=0` ih isključuje, `-DPRS_ENABLE_AVX2=OFF` ih ne prevodi) |
 
 **Šta je stvarno provjereno:**
 - Linux (Intel Xeon 2.1 GHz, 2 vCPU): čist build od nule sa **GCC 13.3 + CMake 3.28** bez ijednog upozorenja,
@@ -454,6 +491,45 @@ Iz toga: 1024 px na istom području ≈ 10 min, 2048 px ≈ 80 min po satu kiše
 motivacija za naredne faze (OpenMP, GPU): sve petlje po ćelijama su nezavisne unutar faze (vidi dokumentaciju,
 odjeljak 13).
 
+### 11.1 Ubrzanje: OpenMP i manji broj koraka
+
+Vrijeme je ~ ćelije × koraci, pa se ubrzava na dva načina: **brži korak** (OpenMP po ćelijama, bit-identičan rezultat za bilo koji
+broj niti) i **manje koraka** (dva ograničenja koja sprječavaju da jedna ćelija diktira vremenski korak cijele mape).
+
+| Mjera | Šta radi | Opcija (zadano) |
+|---|---|---|
+| OpenMP | petlje po ćelijama na svim jezgrama; mreže < 16384 ćelija ostaju serijske | `OMP_NUM_THREADS`, `-DPRS_ENABLE_OPENMP` |
+| Froudeov limit | `\|u\| ≤ Fr·√(g d)`; tanak sloj vode na strmini je davao brzinu ~ l/Δt pa je Δt kolabirao do prekida (`minDt` 1e-4 s) | `--max-froude 5` |
+| Ograničenje dubine talasa | u brzini gravitacionog talasa i ubrzanju cijevi koristi se `min(d, 4 m)`; duboka jezera (20–40 m) inače drže Δt na 0,2–0,3 s za cijelu mapu | `--wave-depth-cap 4` |
+
+Izmjereno (Linux VM, 4 niti, 100 L/m², zatvoren rub; "prije" = serijski `main`, "paralelno" = samo OpenMP bez ograničenja,
+"sada" = ova verzija; "paralelno" i "sada" mjereni naizmjenično na istoj mašini, ±15 % šum):
+
+| teren | prije, 1 nit | paralelno, 4 niti | sada, 4 niti | koraka paralelno → sada |
+|---|---|---|---|---|
+| ravnica_640, 1 h | 7,3 s | 2,8 s | 3,1 s | 454 → 454 |
+| fraktal_256, 1 h | 11,4 s | 4,5 s | 3,1 s | 4459 → 3009 |
+| otocic_736, 1 h | 52 s | 17–19 s | 15–16 s | 2027 → 1795 |
+| karta_512, 1 h | 70 s | 23–26 s | 18–19 s | 7002 → 5074 |
+| greben_768, 1 h | 421 s | 120 s | **64 s** | 16302 → 8398 |
+| fraktal_1024, 0,5 h | 506 s, **prekinuto** | 70 s, **prekinuto** | **48 s, završeno** | 5212 (prekid) → 3482 |
+
+Ukupno ≈ 2,4× (ravna mapa, bez dubokih bara) do ≈ 6,5× (strm teren s dubokim barama); na strmim terenima koji su ranije
+prekidani simulacija sada stiže do kraja. **Cijena u tačnosti:** oba ograničenja mijenjaju model u rubnim režimima (vrlo
+tanak i vrlo duboki sloj vode), pa se polje erozije pomjeri za ~2–3 % (RMS, glatki tereni) zbog Froudeovog limita i 0,1–3,4 %
+zbog dubinskog ograničenja u odnosu na referencu s manjim Courantovim brojem; bilans vode i sedimenta ostaje tačan (testovi).
+`--max-froude 0 --wave-depth-cap 0` vraća izvorni model.
+
+**Lokalni (blokovski) vremenski korak** (`--local-dt`, eksperimentalno): mreža se dijeli na blokove od 16×16 ćelija, svaki dobije
+korak 2^ℓ·δ, susjedni blokovi se razlikuju najviše za jedan nivo, a razmjena vode i sedimenta ide kroz registre protoka
+(Berger–Colella), pa se masa čuva (testovi `LocalSteppingTests`). Teoretski broj ažuriranja ćelija pada 3,7–23× (npr. greben_768
+9,3·10⁹ → 4,0·10⁸), ali u stvarnom mjerenju **nema dobitka pri jednakoj tačnosti**: ažuriranje ćelije je ~4× skuplje (granice
+blokova, registri), a greška u vremenu raste s lokalnim Courantovim brojem. Zato je isključen; ostavljen je kao polazna tačka za
+daljnji rad.
+
+**AVX2 i kubni korijen bez dijeljenja:** ranije samo uključivanje `/arch:AVX2` nije donijelo ništa (petlje su bile ograničene dijeljenjem). Zato je kubni korijen u Manningovom trenju prepisan bez dijeljenja, a petlje protoka i vode ručno vektorizovane (AVX2 intrinzici) – vidi [docs/UBRZANJE.md](docs/UBRZANJE.md). Neiskorišteno: veći `--courant` (0,85–1,0) daje još 16–28 %
+manje koraka, ali pogoršava tačnost, pa nije zadan.
+
 ## 12. Ograničenja numeričkog modela
 
 - Hidraulika bez advekcijskog člana (lokalna inercijalna aproksimacija) – dobra za tok po terenu, manje tačna za
@@ -466,8 +542,8 @@ odjeljak 13).
 - Jedan materijal (bez slojeva tla, vegetacije), bez termalne erozije/klizanja kosina, kiša ravnomjerna u
   prostoru, infiltracija i isparavanje samo kao konstantne brzine (podrazumijevano isključeni).
 - 8-bitni i JPEG ulazi imaju stepenice/artefakte koje model tretira kao stvarne neravnine.
-- Eksplicitna šema: najdublja bara određuje Δt za cijelu mrežu; serijsko izvršavanje je sporo za velike mape i
-  duge kiše.
+- Eksplicitna šema: najdublja bara određuje Δt za cijelu mrežu, pa su velike mape i duge kiše spore
+  (OpenMP ubrzava svaki korak; Froudeov limit i ograničenje dubine talasa smanjuju broj koraka, vidi odjeljak 11.1).
 - Zatvoreni rub pravi bare uz rub mape; otvoreni rub je slobodan izliv.
 
 Detaljnije: [docs/ALGORITHM_EXPLANATION.md, odjeljak 12](docs/ALGORITHM_EXPLANATION.md#12-ograničenja-modela).

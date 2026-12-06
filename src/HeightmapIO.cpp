@@ -13,9 +13,28 @@
 #include <stdexcept>
 #include <vector>
 
-// Deklaracije iz stb_image.h (implementacija je u src/stb_image_impl.cpp).
+// stb_image: implementacija samo u ovom fajlu, sa statičkim povezivanjem (ne izvozi simbole), kao stb_image_write u
+// ImageWriter.cpp. Tako se ne sudara s drugom kopijom stb_image u rendereru (Texture2D.cpp) kad se program poveže s njim.
+#if defined(_MSC_VER)
+#pragma warning(push, 0)
+#elif defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#pragma GCC diagnostic ignored "-Wimplicit-fallthrough"
+#endif
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
 #define STBI_NO_STDIO
 #include "../third_party/stb/stb_image.h"
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#elif defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 namespace prs
 {

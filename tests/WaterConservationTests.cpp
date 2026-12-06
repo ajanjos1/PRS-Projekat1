@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 using namespace prs;
 using namespace prs::test;
@@ -244,4 +245,137 @@ PRS_TEST("Water", voda_tece_prema_nizem_terenu)
     note("srednja brzina niz padinu u = " + fmt(meanU) + " m/s; udio vode u najnizoj cetvrtini = " + fmt(low / all));
     CHECK(meanU > 0.0);
     CHECK(low / all > 0.9);
+}
+
+PRS_TEST("Water", tanak_sloj_ne_dobija_nefizicku_brzinu)
+{
+    // Tanak sloj vode (1 mm) na platou uz ponor od 100 m. Za Δt = 5 s se ćelija uz rub isprazni u JEDNOM
+    // koraku (ograničenje odljeva), pa je neto protok / (l · srednja dubina) ≈ l/Δt, bez veze s fizikom.
+    // Takva brzina bi preko CFL uslova skratila sljedeći korak (Δt → 0,7 Δt) sve do prekida simulacije.
+    const double dt = 5.0;
+    const double l = 12.0;
+    const auto run = [&](double maxFroude, double& maxSpeed, double& maxWave, double& waterBefore, double& waterAfter) {
+        WaterFlowParameters p;
+        p.maxFroudeNumber = maxFroude;
+        VirtualPipesSolver solver(p);
+        SimulationState s;
+        s.allocate(8, 8, l);
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 8; ++x)
+            {
+                const std::size_t i = s.terrain.index(x, y);
+                s.terrain[i] = (x < 4) ? 100.0 : 0.0;
+                if (x < 4)
+                    s.water[i] = 1.0e-3;
+            }
+        waterBefore = 0.0;
+        for (std::size_t i = 0; i < s.cellCount(); ++i)
+            waterBefore += s.water[i] * s.cellArea();
+        solver.computeOutflowFlux(s, dt);
+        const WaterStepStats st = solver.updateWaterAndVelocity(s, dt);
+        waterAfter = 0.0;
+        for (std::size_t i = 0; i < s.cellCount(); ++i)
+            waterAfter += s.water[i] * s.cellArea();
+        maxSpeed = st.maxSpeed;
+        maxWave = st.maxWaveSpeed;
+    };
+
+    double speedOff, waveOff, w0, w1;
+    run(0.0, speedOff, waveOff, w0, w1);
+    CHECK_LE(relativeError(w0, w1), 1e-12);
+    CHECK(speedOff > 1.0); // bez ograničenja: ≈ l/Δt = 2,4 m/s na dubini od 1 mm (Fr ≈ 24)
+
+    double speedOn, waveOn;
+    run(5.0, speedOn, waveOn, w0, w1);
+    const double limit = 5.0 * std::sqrt(9.81 * 1.0e-3);
+    note("bez ograničenja |u|max = " + fmt(speedOff) + " m/s, sa Fr ≤ 5: " + fmt(speedOn) + " m/s (granica " +
+         fmt(limit) + " m/s)");
+    CHECK_LE(speedOn, limit * (1.0 + 1e-12));
+    CHECK(speedOn > 0.0);
+    CHECK_LE(waveOn, waveOff);
+    CHECK_LE(relativeError(w0, w1), 1e-12); // ograničenje mijenja samo dijagnostičku brzinu, ne bilans vode
+}
+
+PRS_TEST("Water", brzina_na_strmom_terenu_je_ogranicena_Froudeom)
+{
+    // Hrapav strm teren: cijela simulacija mora proći bez prekida, a najveća brzina ne smije preći
+    // Fr_max · √(g · najveća dubina). Bilans vode ostaje zatvoren (ograničenje ne dira protoke).
+    Heightmap map = roughTerrain(48, 48, 60.0, 10.0);
+    SimulationConfig cfg;
+    cfg.rainfall.totalMillimeters = 100.0;
+    cfg.rainfall.durationHours = 0.5;
+    cfg.runoffHours = 0.1;
+    ErosionSimulation sim(map, cfg);
+    sim.run();
+    const SimulationStatistics& st = sim.statistics();
+    const double bound = cfg.flow.maxFroudeNumber * std::sqrt(cfg.flow.gravity * st.peakWaterDepth);
+    note("koraka " + std::to_string(st.steps) + ", |u|max = " + fmt(st.peakSpeed) + " m/s, granica " + fmt(bound) +
+         " m/s, najveća dubina " + fmt(st.peakWaterDepth) + " m, najmanji korak " + fmt(st.minTimeStep) + " s");
+    CHECK(!st.aborted);
+    CHECK(st.allFinite);
+    CHECK_LE(st.peakSpeed, bound * (1.0 + 1e-12));
+    CHECK_LE(std::abs(st.waterBalanceRelativeError()), 1e-9);
+}
+
+PRS_TEST("Water", neispravan_Froudeov_broj_se_odbija)
+{
+    SimulationConfig cfg;
+    CHECK(cfg.validate().empty());
+    cfg.flow.maxFroudeNumber = 0.0; // 0 = bez ograničenja, dozvoljeno
+    CHECK(cfg.validate().empty());
+    cfg.flow.maxFroudeNumber = -1.0;
+    CHECK(!cfg.validate().empty());
+    cfg.flow.maxFroudeNumber = std::numeric_limits<double>::quiet_NaN();
+    CHECK(!cfg.validate().empty());
+}
+
+PRS_TEST("Water", ubrzanje_cijevi_je_ogranicheno_dubinom_talasa)
+{
+    const double gDt = 9.81 * 0.5;
+    const double inf = std::numeric_limits<double>::infinity();
+    // Duboka voda (10,5 m iznad dna), Δη = 0,5 m: s granicom 4 m ubrzanje je kao da je dubina 4 m.
+    const double deepFree = VirtualPipesSolver::pipeOutflow(0.0, 0.0, 10.5, 0.0, 10.0, gDt, 0.0, 1e-7, inf);
+    const double deepCapped = VirtualPipesSolver::pipeOutflow(0.0, 0.0, 10.5, 0.0, 10.0, gDt, 0.0, 1e-7, 4.0);
+    CHECK_NEAR(deepFree, gDt * 10.5 * 0.5, 1e-12);
+    CHECK_NEAR(deepCapped, gDt * 4.0 * 0.5, 1e-12);
+    // Plitka voda (2 m) je ispod granice: ista vrijednost sa i bez granice.
+    const double shallowFree = VirtualPipesSolver::pipeOutflow(0.0, 0.0, 2.5, 0.0, 2.0, gDt, 0.0, 1e-7, inf);
+    const double shallowCapped = VirtualPipesSolver::pipeOutflow(0.0, 0.0, 2.5, 0.0, 2.0, gDt, 0.0, 1e-7, 4.0);
+    CHECK_NEAR(shallowFree, shallowCapped, 1e-15);
+}
+
+PRS_TEST("Water", ograniceni_talas_u_dubokoj_vodi_daje_veci_korak_a_isti_bilans)
+{
+    // Strm hrapav teren s dubokim barama: bez ograničenja bara od nekoliko metara određuje korak cijele mape.
+    Heightmap map = roughTerrain(48, 48, 150.0, 10.0);
+    SimulationConfig cfg;
+    cfg.rainfall.totalMillimeters = 300.0;
+    cfg.rainfall.durationHours = 0.5;
+    cfg.runoffHours = 0.1;
+    cfg.flow.waveDepthCapMeters = 0.0;
+    ErosionSimulation free(map, cfg);
+    free.run();
+    cfg.flow.waveDepthCapMeters = 2.0;
+    ErosionSimulation capped(map, cfg);
+    capped.run();
+    const SimulationStatistics& a = free.statistics();
+    const SimulationStatistics& b = capped.statistics();
+    double rms = 0.0, change = 0.0;
+    for (std::size_t i = 0; i < map.elevation.size(); ++i)
+    {
+        const double dz = capped.state().terrain[i] - free.state().terrain[i];
+        rms += dz * dz;
+        const double c = free.state().terrain[i] - map.elevation[i];
+        change += c * c;
+    }
+    const double relDiff = std::sqrt(rms / std::max(change, 1e-30));
+    note("najveća dubina " + fmt(a.peakWaterDepth) + " m; koraka bez granice " + std::to_string(a.steps) +
+         ", sa granicom 2 m " + std::to_string(b.steps) + "; razlika erodiranog terena " + fmt(100.0 * relDiff, 3) +
+         " % RMS promjene");
+    CHECK(!a.aborted && !b.aborted);
+    CHECK(a.peakWaterDepth > 4.0); // scenarij zaista ima duboke bare
+    CHECK(static_cast<double>(b.steps) < 0.85 * static_cast<double>(a.steps));
+    CHECK_LE(std::abs(b.waterBalanceRelativeError()), 1e-9);
+    CHECK_LE(std::abs(b.materialBalanceRelativeError()), 1e-9);
+    CHECK_LE(relDiff, 0.25); // ograničenje je aproksimacija modela, ne smije bitno mijenjati eroziju
 }

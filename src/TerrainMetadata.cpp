@@ -198,4 +198,93 @@ namespace prs
         }
         return best;
     }
+
+    // ------------------------------------------------------------------ padavine i oblak
+    RainSettings parseRainSettings(const std::string& text)
+    {
+        RainSettings r;
+        if (const auto version = readNumber(text, "formatVersion"); version && *version > 1.0)
+            throw std::runtime_error("Podaci o padavinama su novije verzije nego što ovaj program razumije.");
+        const auto rain = readNumber(text, "rainMillimeters");
+        const auto hours = readNumber(text, "rainHours");
+        if (!rain)
+            throw std::runtime_error("Podaci o padavinama: nedostaje \"rainMillimeters\".");
+        if (!hours)
+            throw std::runtime_error("Podaci o padavinama: nedostaje \"rainHours\".");
+        if (const auto problem = validateRainfallInput(*rain, *hours))
+            throw std::runtime_error(*problem);
+        r.rainfall.totalMillimeters = *rain;
+        r.rainfall.durationHours = *hours;
+        r.runoffHours = readNumber(text, "runoffHours").value_or(0.0);
+        if (r.runoffHours < 0.0 || r.runoffHours > 1.0e4)
+            throw std::runtime_error("Period oticanja mora biti u intervalu [0, 10000] h.");
+
+        const std::string boundary = readString(text, "boundary");
+        if (boundary == "open" || boundary == "otvoren")
+            r.boundary = BoundaryCondition::Open;
+        else if (boundary.empty() || boundary == "closed" || boundary == "zatvoren")
+            r.boundary = BoundaryCondition::Closed;
+        else
+            throw std::runtime_error("Nepoznat rubni uslov \"" + boundary + "\" (closed ili open).");
+
+        const auto shape = parseRainShape(readString(text, "cloudShape"));
+        if (!shape)
+            throw std::runtime_error("Nepoznat oblik oblaka \"" + readString(text, "cloudShape") + "\" (everywhere, rectangle ili ellipse).");
+        r.area.shape = *shape;
+        if (!r.area.everywhere())
+        {
+            const auto x0 = readNumber(text, "cloudX0"), y0 = readNumber(text, "cloudY0"), x1 = readNumber(text, "cloudX1"),
+                       y1 = readNumber(text, "cloudY1");
+            if (!x0 || !y0 || !x1 || !y1)
+                throw std::runtime_error("Podaci o oblaku: nedostaju koordinate (cloudX0, cloudY0, cloudX1, cloudY1).");
+            r.area.x0 = *x0;
+            r.area.y0 = *y0;
+            r.area.x1 = *x1;
+            r.area.y1 = *y1;
+        }
+        if (const auto w = readNumber(text, "width"))
+            r.width = static_cast<int>(std::lround(*w));
+        if (const auto h = readNumber(text, "height"))
+            r.height = static_cast<int>(std::lround(*h));
+        return r;
+    }
+
+    RainSettings loadRainSettings(const std::filesystem::path& file)
+    {
+        std::ifstream in(file, std::ios::binary);
+        if (!in)
+            throw std::runtime_error("Ne mogu otvoriti podatke o padavinama: " + pathToUtf8(file));
+        std::ostringstream buffer;
+        buffer << in.rdbuf();
+        std::string text = buffer.str();
+        if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF)
+            text.erase(0, 3); // UTF-8 BOM
+        return parseRainSettings(text);
+    }
+
+    std::filesystem::path rainSettingsSidecar(const std::filesystem::path& image)
+    {
+        std::filesystem::path out = image;
+        out.replace_extension();
+        out += ".kisa.json";
+        return out;
+    }
+
+    std::string applyRainSettings(const RainSettings& r, SimulationConfig& config, int imageWidth, int imageHeight)
+    {
+        config.rainfall = r.rainfall;
+        config.runoffHours = r.runoffHours;
+        config.flow.boundary = r.boundary;
+        config.rainArea = r.area;
+        if (!r.area.everywhere() && r.width > 0 && r.height > 0 && (r.width != imageWidth || r.height != imageHeight))
+        {
+            // Slika je u međuvremenu smanjena/povećana: oblak pokriva isti dio terena.
+            const double fx = static_cast<double>(imageWidth) / r.width, fy = static_cast<double>(imageHeight) / r.height;
+            config.rainArea.x0 *= fx;
+            config.rainArea.x1 *= fx;
+            config.rainArea.y0 *= fy;
+            config.rainArea.y1 *= fy;
+        }
+        return config.rainArea.validate(imageWidth, imageHeight);
+    }
 }

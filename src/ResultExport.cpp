@@ -297,7 +297,9 @@ namespace prs
               << " mm = " << fmt(c.rainfall.totalMeters()) << " m of water\n"
               << "Rain duration:        " << duration(c.rainSeconds()) << "\n"
               << "Intensity:            " << fmt(c.rainfall.intensityMillimetersPerHour()) << " mm/h = "
-              << sci(c.rainfall.intensityMetersPerSecond()) << " m/s (uniform in space and time)\n"
+              << sci(c.rainfall.intensityMetersPerSecond()) << " m/s (uniform in time, uniform under the cloud)\n"
+              << "Rain area (cloud):    " << c.rainArea.describe() << ", "
+              << c.rainArea.coveredCells(run.raster.width, run.raster.height) << " cells\n"
               << "Runoff after rain:    " << duration(c.runoffSeconds()) << " (no rainfall)\n"
               << "Total simulated time: " << duration(c.totalSeconds()) << "\n\n";
 
@@ -306,6 +308,8 @@ namespace prs
               << "Manning n:            " << c.flow.manningN << " s/m^(1/3)\n"
               << "Courant number:       " << c.flow.courantNumber << " (dt = C*l / max(2*sqrt(g d) + |u|))\n"
               << "Max time step:        " << c.flow.maxTimeStepSeconds << " s\n"
+              << "Max Froude number:    " << c.flow.maxFroudeNumber << " (|u| <= Fr*sqrt(g d); 0 = off)\n"
+              << "Wave depth cap:       " << c.flow.waveDepthCapMeters << " m (pipe acceleration and CFL use min(d, cap); 0 = off)\n"
               << "Boundary:             " << toString(c.flow.boundary) << "\n"
               << "Infiltration:         " << c.flow.infiltrationMillimetersPerHour << " mm/h\n"
               << "Evaporation:          " << c.flow.evaporationMillimetersPerHour << " mm/h\n"
@@ -319,7 +323,8 @@ namespace prs
               << "Settle at end:        " << (c.erosion.settleSuspendedSedimentAtEnd ? "yes" : "no") << "\n\n";
 
             r << "[NUMERICS]\n"
-              << "Time steps:           " << st.steps << "\n"
+              << "Time steps:           " << st.steps << (st.localTimeStepping ? " (supersteps, local time stepping)" : "") << "\n"
+              << "Cell updates:         " << st.cellUpdates << "\n"
               << "dt min/mean/max:      " << fmt(st.minTimeStep) << " / " << fmt(st.meanTimeStep) << " / "
               << fmt(st.maxTimeStep) << " s\n"
               << "Simulated time:       " << duration(st.simulatedSeconds) << "\n"
@@ -406,12 +411,20 @@ namespace prs
                 .num("durationHours", c.rainfall.durationHours)
                 .num("intensityMillimetersPerHour", c.rainfall.intensityMillimetersPerHour())
                 .num("intensityMetersPerSecond", c.rainfall.intensityMetersPerSecond())
+                .str("cloudShape", toString(c.rainArea.shape))
+                .num("cloudX0", c.rainArea.x0)
+                .num("cloudY0", c.rainArea.y0)
+                .num("cloudX1", c.rainArea.x1)
+                .num("cloudY1", c.rainArea.y1)
+                .integer("cloudCells", static_cast<std::int64_t>(c.rainArea.coveredCells(run.raster.width, run.raster.height)))
                 .num("runoffHours", c.runoffHours)
                 .num("totalSimulatedSeconds", c.totalSeconds());
             flow.num("gravity", c.flow.gravity)
                 .num("manningN", c.flow.manningN)
                 .num("courantNumber", c.flow.courantNumber)
                 .num("maxTimeStepSeconds", c.flow.maxTimeStepSeconds)
+                .num("maxFroudeNumber", c.flow.maxFroudeNumber)
+                .num("waveDepthCapMeters", c.flow.waveDepthCapMeters)
                 .str("boundary", toString(c.flow.boundary))
                 .num("infiltrationMillimetersPerHour", c.flow.infiltrationMillimetersPerHour)
                 .num("evaporationMillimetersPerHour", c.flow.evaporationMillimetersPerHour);
@@ -424,6 +437,10 @@ namespace prs
                 .num("erodibleDepthMeters", c.erosion.erodibleDepthMeters)
                 .boolean("settleSuspendedSedimentAtEnd", c.erosion.settleSuspendedSedimentAtEnd);
             numerics.integer("steps", st.steps)
+                .integer("cellUpdates", st.cellUpdates)
+                .boolean("localTimeStepping", st.localTimeStepping)
+                .integer("localSubSteps", st.localSubSteps)
+                .integer("localLevelViolations", st.localLevelViolations)
                 .num("minTimeStep", st.minTimeStep)
                 .num("meanTimeStep", st.meanTimeStep)
                 .num("maxTimeStep", st.maxTimeStep)
