@@ -105,7 +105,7 @@ U svakom koraku dodaje se **samo voda koja padne u tom koraku** – preklop inte
 
 Zato je zbir po svim koracima tačno jednak ukupnoj kiši, bez obzira na to koliki su (adaptivni) koraci, i kiša
 nikad ne "curi" u period oticanja. Nije dodavana ni ukupna količina po koraku, ni ukupna količina po satu.
-Kiša je ravnomjerna u prostoru (ista na svakoj ćeliji).
+Kiša je ravnomjerna u prostoru ispod oblaka: ista na svakoj ćeliji čije je središte unutar oblaka nacrtanog u pregledniku (elipsa ili pravougaonik; bez oblaka – cijela mapa), a 0 izvan njega. Dodana zapremina je `Δd · l² · broj ćelija pod oblakom`.
 
 Validacija unosa (`validateRainfallInput`, `ConsoleInput`): količina ≥ 0, trajanje > 0 (nema dijeljenja nulom),
 konačni brojevi (NaN/Inf odbijeni), dozvoljen decimalni zarez i tačka, neispravan unos ponavlja pitanje umjesto
@@ -160,8 +160,8 @@ U ravnoteži (f_novo = f) ovo daje Manningovu formulu `q = h^(5/3) · √S / n`,
 površine. Imenilac je uvijek ≥ 1, pa trenje ne može promijeniti znak protoka niti izazvati nestabilnost ni za
 vrlo plitku vodu (zato "poluimplicitno": |f| je iz starog koraka, ali se dijeli novim izrazom). Podrazumijevano
 n = 0.04 (trava/obradivo tlo); n = 0 vraća Mei model bez trenja. `h^(7/3) = h² · ∛h`; kubni korijen se računa
-funkcijom `cubeRootPositive` (`include/MathUtils.hpp`: početna procjena iz IEEE-754 bitova + 2 Halleyeve iteracije,
-relativna greška < 10⁻¹³ – test `Erosion/kubni_korijen`), jer je `std::cbrt` bila najskuplja operacija simulacije.
+funkcijom `cubeRootPositive` (`include/MathUtils.hpp`: početna procjena iz IEEE-754 bitova + 4 Newtonove iteracije za
+`x^(-1/3)` bez dijeljenja, relativna greška < 10⁻¹⁵ – test `Erosion/kubni_korijen`; vidi `docs/UBRZANJE.md`).
 
 Izlazni protok ne može biti negativan: `f_novo = max(0, f_novo)` – cijev vodi samo VAN ćelije. Ako nema ni
 protoka ni pada prema susjedu (f = 0 i Δη ≤ 0), protok ostaje 0 bez računanja.
@@ -288,7 +288,7 @@ Test 8: najveća greška po koraku 1·10⁻⁸ m³ pri bruto eroziji 479 m³ (re
 
 | Korak (spec. 9) | Šta | Funkcija | Čita kod susjeda | Piše |
 |---|---|---|---|---|
-| 1 | kiša `d += Δd_kiša` | `VirtualPipesSolver::addUniformWater` | – | d |
+| 1 | kiša `d += Δd_kiša · maska` | `VirtualPipesSolver::addRain` | – | d |
 | 2–4 | η = b + d, protoci kroz cijevi, trenje, ograničenje K | `computeOutflowFlux` | b, d | f (svoje), d1 |
 | 5–6 | nova dubina d2, brzine u, v | `updateWaterAndVelocity` | f | d, u, v |
 | 7, 8, 10 | kapacitet, erozija/depozicija, novi teren | `HydraulicErosion::erodeAndDeposit` | b, d (za nagib) | b_next → zamjena, s |
@@ -427,7 +427,7 @@ rezultati") i dobijaju se skriptom `scripts/run_experiments.py`.
 - **Skala je pretpostavka:** slika ne nosi stvarne dimenzije; rezultati zavise od `cellSize` i visinskog raspona.
 - **Jedan materijal**, bez vegetacije, bez infiltracije zavisne od tla (opciona je samo konstantna brzina), bez
   termalne erozije/klizanja kosina.
-- **Ravnomjerna kiša** u prostoru i vremenu.
+- **Ravnomjerna kiša** u vremenu i ispod oblaka (oblak je jedan, nepomičan, oštrih rubova).
 - **Kvantizacija ulaza:** 8-bitna mapa s rasponom 100 m ima korak 0.39 m – "stepenice" su za vodu stvarne
   neravnine; 16-bitni ulaz je mnogo bolji. JPEG dodaje artefakte kompresije.
 - **Eksplicitna šema:** Δt je ograničen CFL uslovom; najdublja bara na mapi određuje korak za cijelu mrežu.

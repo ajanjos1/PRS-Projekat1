@@ -40,6 +40,7 @@ add_library(prs_erosion_core STATIC
   src/Rainfall.cpp
   src/SimulationConfig.cpp
   src/VirtualPipesSolver.cpp
+  src/VirtualPipesAvx2.cpp
   src/HydraulicErosion.cpp
   src/ErosionSimulation.cpp
   src/LocalTimeStepper.cpp
@@ -51,6 +52,21 @@ add_library(prs_erosion_core STATIC
   src/LocalTerrainServer.cpp
 )
 target_include_directories(prs_erosion_core PUBLIC include)
+
+# ---------------------------------------------------------------- SIMD: ručna AVX2 verzija petlji virtuelnih cijevi
+# Samo VirtualPipesAvx2.cpp se prevodi sa AVX2 (ostatak programa radi i na procesoru bez AVX2); program pri
+# pokretanju provjeri procesor (cpuid) i AVX2 petlje koristi samo ako ih procesor ima. -ffp-contract=off: bez FMA
+# spajanja a·b + c, da rezultat ostane bit-identičan skalarnom kodu. -DPRS_ENABLE_AVX2=OFF isključuje AVX2 verziju.
+option(PRS_ENABLE_AVX2 "Ručna AVX2 verzija petlji virtuelnih cijevi (x86-64)" ON)
+if(PRS_ENABLE_AVX2 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|x64|i[3-6]86)$")
+  target_compile_definitions(prs_erosion_core PRIVATE PRS_HAS_AVX2_KERNELS=1)
+  if(MSVC)
+    set_source_files_properties(src/VirtualPipesAvx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+  else()
+    set_source_files_properties(src/VirtualPipesAvx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-ffp-contract=off")
+  endif()
+  message(STATUS "AVX2 petlje virtuelnih cijevi: UKLJUCENE (koriste se ako procesor ima AVX2)")
+endif()
 if(WIN32)
   target_link_libraries(prs_erosion_core PUBLIC ws2_32) # Winsock: lokalni server za birač terena (127.0.0.1)
 endif()

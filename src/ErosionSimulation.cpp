@@ -53,6 +53,12 @@ namespace prs
         for (std::size_t i = 0; i < _state.cellCount(); ++i)
             _state.bedrock[i] = depth > 0.0 ? terrain.elevation[i] - depth : std::numeric_limits<double>::lowest();
 
+        // Oblak: maska ćelija na koje pada kiša (prazna = cijela mapa).
+        if (const std::string areaProblem = config.rainArea.validate(_state.width, _state.height); !areaProblem.empty())
+            throw std::invalid_argument(areaProblem);
+        _state.rainMask = config.rainArea.mask(_state.width, _state.height);
+        _state.rainCells = config.rainArea.coveredCells(_state.width, _state.height);
+
         _lastTimeStep = config.flow.maxTimeStepSeconds;
         _stats.initialWaterVolume = totalWaterVolume(); // 0: simulacija počinje sa suhim terenom
         if (config.localStepping.enabled)
@@ -106,15 +112,27 @@ namespace prs
                 dt = remaining; // posljednji korak faze tačno pogađa kraj kiše / kraj simulacije
         }
 
-        // ---- 1. kiša (samo dio koji pada u [t, t + Δt])
+        // Mjerenje trajanja faza (steady_clock, ~20 ns po pozivu – zanemarivo prema koraku od nekoliko ms).
+        using Clock = std::chrono::steady_clock;
+        auto mark = Clock::now();
+        const auto lap = [&](int phase) {
+            const auto now = Clock::now();
+            _stats.phaseSeconds[phase] += std::chrono::duration<double>(now - mark).count();
+            mark = now;
+        };
+
+        // ---- 1. kiša (samo dio koji pada u [t, t + Δt], samo ispod oblaka)
         const double rainDepth = _config.rainfall.depthAddedBetween(_time, _time + dt);
-        _stats.rainVolume += _pipes.addUniformWater(_state, rainDepth);
+        _stats.rainVolume += _pipes.addRain(_state, rainDepth);
+        lap(0);
 
         // ---- 2.–4. protoci kroz virtuelne cijevi (ograničeni dostupnom vodom)
         _pipes.computeOutflowFlux(_state, dt);
+        lap(1);
 
         // ---- 5.–6. nova dubina vode i brzina
         const WaterStepStats water = _pipes.updateWaterAndVelocity(_state, dt);
+        lap(2);
         _stats.boundaryWaterOutflow += water.boundaryOutflowVolume;
         _stats.negativeDepthCorrection += water.negativeDepthCorrection;
         _stats.peakWaterDepth = std::max(_stats.peakWaterDepth, water.maxDepth);
@@ -126,14 +144,17 @@ namespace prs
             const ErosionStepStats ero = _erosion.erodeAndDeposit(_state, dt);
             _stats.grossErodedVolume += ero.erodedVolume;
             _stats.grossDepositedVolume += ero.depositedVolume;
+            lap(3);
 
             const TransportStepStats tr = _erosion.transportSediment(_state, dt);
             _stats.sedimentBoundaryOutflow += tr.boundaryOutflowVolume;
             _stats.sedimentNegativeCorrection += tr.negativeCorrection;
+            lap(4);
         }
 
         // ---- gubici vode (ako su uključeni)
         const LossStepStats loss = _pipes.applyLosses(_state, dt);
+        lap(5);
         _stats.infiltratedVolume += loss.infiltratedVolume;
         _stats.evaporatedVolume += loss.evaporatedVolume;
 

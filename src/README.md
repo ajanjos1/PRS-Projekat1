@@ -8,7 +8,8 @@ Opšti opis projekta: [korijenski README](../README.md); objašnjenje modela: [d
 |---|---|---|
 | `main.cpp` | 626 | Konzolni interfejs: meni `[1] Odaberi teren na karti [2] Izlaz`, pitanja (kiša, oticanje, rub; skala terena samo iz metapodataka), sažetak, napredak, rezultati, prikaz kroz renderer; komandna linija (`--input --rain --hours ...`). Nema numerike. |
 | `ErosionSimulation.cpp` | 268 | Vremenska petlja: izbor Δt, redoslijed faza u koraku, faze kiša/oticanje, bilansi i završne statistike |
-| `VirtualPipesSolver.cpp` | 233 | Kiša, protoci kroz virtuelne cijevi (Mei 2007) s Manningovim trenjem, ograničenje K, nova dubina i brzina, gubici, CFL |
+| `VirtualPipesSolver.cpp` | 520 | Kiša (samo pod oblakom), protoci kroz virtuelne cijevi (Mei 2007) s Manningovim trenjem, ograničenje K, nova dubina i brzina, gubici, CFL; OpenMP po redovima |
+| `VirtualPipesAvx2.cpp` | 200 | AVX2 verzija unutrašnjih petlji protoka i vode (4 ćelije odjednom), bit-identična skalarnoj; prevodi se sa `/arch:AVX2` |
 | `HydraulicErosion.cpp` | 177 | Kapacitet transporta, erozija/depozicija (double buffer terena), konzervativni transport sedimenta (double buffer), taloženje |
 | `Rainfall.cpp` | 49 | Preklop koraka s periodom kiše, validacija unosa |
 | `SimulationConfig.cpp` | 56 | Validacija parametara |
@@ -27,6 +28,6 @@ program **`prs_erosion`**. Zastavice su `-Wall -Wextra -Wpedantic` (MSVC `/W4 /u
 Redoslijed jednog koraka (`ErosionSimulation::step`):
 
 ```
-addUniformWater ─► computeOutflowFlux ─► updateWaterAndVelocity ─► erodeAndDeposit ─► transportSediment ─► applyLosses
+addRain ─► computeOutflowFlux ─► updateWaterAndVelocity ─► erodeAndDeposit ─► transportSediment ─► applyLosses
    (kiša)            (cijevi, K)            (d, u, v, CFL max)        (b → b_next)        (s → s_next)       (opciono)
 ```

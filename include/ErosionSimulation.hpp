@@ -55,6 +55,10 @@ namespace prs
         double simulatedSeconds = 0.0;
         double minTimeStep = 0.0, maxTimeStep = 0.0, meanTimeStep = 0.0; // [s]
         double wallSeconds = 0.0;                                         // vrijeme izvršavanja [s]
+        // Vrijeme izvršavanja po fazama globalnog koraka [s] (mjerenje ubrzanja; lokalni korak se ne razlaže).
+        // 0 kiša, 1 protoci (cijevi), 2 voda i brzina, 3 erozija, 4 transport sedimenta, 5 gubici
+        static constexpr int kPhaseCount = 6;
+        double phaseSeconds[kPhaseCount] = {};
 
         // ---- voda [m³]
         double initialWaterVolume = 0.0;

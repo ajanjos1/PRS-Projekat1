@@ -7,6 +7,7 @@
 //      GET /  vraća stranicu birača; ona prepozna token i nakon „Generiši teren“ pošalje:
 //      POST /upload/png?token=..&name=..   (tijelo = 16-bitni PNG)
 //      POST /upload/json?token=..          (tijelo = .terrain.json)
+//      POST /upload/rain?token=..          (tijelo = .kisa.json: padavine i oblak, unose se na stranici)
 //   3. Program u petlji zove poll(); kad complete() postane true, take() vraća primljene podatke.
 //
 // Zaštita: upload bez ispravnog tokena se odbija (403), kao i zahtjev čije Host zaglavlje nije 127.0.0.1/localhost
@@ -25,6 +26,7 @@ namespace prs
         std::string name;               // osnovno ime fajla (npr. teren_N43.707_E018.266_512x512), očišćeno
         std::vector<std::uint8_t> png;  // 16-bitni PNG
         std::string json;               // sadržaj .terrain.json (već provjeren parserom metapodataka)
+        std::string rain;               // sadržaj .kisa.json (padavine i oblak, već provjereno)
     };
 
     class TerrainReceiver
@@ -47,7 +49,7 @@ namespace prs
         // Čeka najviše timeoutMs na jedan zahtjev i obradi ga. Vraća true ako je obrađen neki zahtjev.
         bool poll(int timeoutMs);
 
-        bool complete() const { return !_png.empty() && !_json.empty(); }
+        bool complete() const { return !_png.empty() && !_json.empty() && !_rain.empty(); }
         ReceivedTerrain take();
 
         // Posljednja poruka o odbijenom zahtjevu (za ispis/testove).
@@ -61,6 +63,7 @@ namespace prs
         std::string _name;
         std::vector<std::uint8_t> _png;
         std::string _json;
+        std::string _rain;
         std::string _lastMessage;
     };
 

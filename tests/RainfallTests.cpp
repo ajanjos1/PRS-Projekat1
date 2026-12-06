@@ -3,8 +3,10 @@
 #include "ConsoleInput.hpp"
 #include "ErosionSimulation.hpp"
 #include "Rainfall.hpp"
+#include "TerrainMetadata.hpp"
 #include "TestFramework.hpp"
 
+#include <cmath>
 #include <limits>
 #include <sstream>
 
@@ -133,4 +135,106 @@ PRS_TEST("Rainfall", simulacija_dodaje_tacnu_kolicinu)
     CHECK_NEAR(sim.statistics().rainVolume, 0.1 * area, 1e-9);          // ukupno tačno 100 mm
     CHECK_NEAR(sim.statistics().finalWaterVolume, 0.1 * area, 1e-9);
     CHECK_NEAR(sim.state().water(3, 4), 0.1, 1e-12);                    // ravan teren: 100 mm svuda
+}
+
+PRS_TEST("Rainfall", oblak_maska)
+{
+    RainArea all;
+    CHECK(all.everywhere());
+    CHECK(all.mask(10, 8).empty());
+    CHECK(all.coveredCells(10, 8) == 80u);
+    CHECK(all.validate(10, 8).empty());
+
+    // Pravougaonik x 2..6, y 1..4: središta ćelija 2.5..5.5 i 1.5..3.5 -> 4 x 3 ćelije
+    RainArea rect;
+    rect.shape = RainArea::Shape::Rectangle;
+    rect.x0 = 6; rect.y0 = 4; rect.x1 = 2; rect.y1 = 1; // obrnut redoslijed uglova je dozvoljen
+    CHECK(rect.coveredCells(10, 8) == 12u);
+    CHECK(rect.covers(2, 1) && rect.covers(5, 3));
+    CHECK(!rect.covers(6, 3) && !rect.covers(1, 1) && !rect.covers(2, 4));
+    const auto m = rect.mask(10, 8);
+    CHECK(m.size() == 80u);
+    std::size_t sum = 0;
+    for (auto v : m) sum += v;
+    CHECK(sum == 12u);
+
+    // Elipsa upisana u 20 x 20: površina ~ pi * 10 * 10 = 314 ćelija
+    RainArea e;
+    e.shape = RainArea::Shape::Ellipse;
+    e.x0 = 0; e.y0 = 0; e.x1 = 20; e.y1 = 20;
+    const double n = static_cast<double>(e.coveredCells(40, 40));
+    CHECK(std::abs(n - 314.16) < 15.0);
+    CHECK(e.covers(10, 10) && !e.covers(0, 0) && !e.covers(19, 0));
+
+    // neispravno: prazan oblak, oblak izvan mreže, NaN
+    RainArea empty = rect;
+    empty.x1 = empty.x0;
+    CHECK(!empty.validate(10, 8).empty());
+    RainArea outside = rect;
+    outside.x0 = 50; outside.x1 = 60;
+    CHECK(!outside.validate(10, 8).empty());
+    RainArea bad = rect;
+    bad.y0 = std::nan("");
+    CHECK(!bad.validate(10, 8).empty());
+}
+
+PRS_TEST("Rainfall", podaci_o_padavinama_iz_preglednika)
+{
+    const RainSettings r = parseRainSettings(R"({"formatVersion":1,"rainMillimeters":120.5,"rainHours":3,"runoffHours":1,
+        "boundary":"open","cloudShape":"rectangle","cloudX0":10,"cloudY0":20,"cloudX1":110,"cloudY1":70,"width":200,"height":100})");
+    CHECK(r.rainfall.totalMillimeters == 120.5);
+    CHECK(r.rainfall.durationHours == 3.0);
+    CHECK(r.runoffHours == 1.0);
+    CHECK(r.boundary == BoundaryCondition::Open);
+    CHECK(r.area.shape == RainArea::Shape::Rectangle);
+    CHECK(r.width == 200 && r.height == 100);
+
+    // slika smanjena na pola: oblak se skalira i pokriva isti dio terena
+    SimulationConfig c;
+    CHECK(applyRainSettings(r, c, 100, 50).empty());
+    CHECK(c.rainArea.x0 == 5.0 && c.rainArea.x1 == 55.0 && c.rainArea.y0 == 10.0 && c.rainArea.y1 == 35.0);
+    CHECK(c.rainfall.totalMillimeters == 120.5 && c.flow.boundary == BoundaryCondition::Open);
+
+    // bez oblaka = cijela mapa; podrazumijevani rubni uslov je zatvoren
+    const RainSettings all = parseRainSettings(R"({"rainMillimeters":10,"rainHours":0.5})");
+    CHECK(all.area.everywhere() && all.boundary == BoundaryCondition::Closed && all.runoffHours == 0.0);
+
+    bool threw = false;
+    try { parseRainSettings(R"({"rainMillimeters":10})"); } catch (const std::exception&) { threw = true; }
+    CHECK(threw);
+    threw = false;
+    try { parseRainSettings(R"({"rainMillimeters":10,"rainHours":1,"cloudShape":"ellipse","cloudX0":1})"); } catch (const std::exception&) { threw = true; }
+    CHECK(threw);
+}
+
+PRS_TEST("Rainfall", kisa_pada_samo_ispod_oblaka)
+{
+    // Ravan teren, kiša samo na pravougaonik 6 x 4 ćelije: u prvom koraku voda je SAMO ispod oblaka,
+    // a ukupna dodana voda je tačno količina × površina oblaka (ne cijele mape).
+    Heightmap map = flatTerrain(20, 12, 50.0);
+    SimulationConfig cfg;
+    cfg.rainfall.totalMillimeters = 100.0;
+    cfg.rainfall.durationHours = 1.0;
+    cfg.rainArea.shape = RainArea::Shape::Rectangle;
+    cfg.rainArea.x0 = 4; cfg.rainArea.y0 = 3; cfg.rainArea.x1 = 10; cfg.rainArea.y1 = 7;
+    cfg.erosion.enabled = false;
+    ErosionSimulation sim(map, cfg);
+    sim.step();
+    CHECK(sim.state().water(5, 4) > 0.0);  // ispod oblaka
+    CHECK(sim.state().water(15, 10) == 0.0); // daleko od oblaka
+    CHECK(sim.state().water(0, 0) == 0.0);
+    while (!sim.finished())
+        sim.step();
+    sim.finalize();
+    const double cloudArea = 6 * 4 * 100.0; // 24 ćelije po 10 x 10 m
+    CHECK_NEAR(sim.statistics().rainVolume, 0.1 * cloudArea, 1e-9);
+    CHECK_NEAR(sim.statistics().finalWaterVolume, 0.1 * cloudArea, 1e-9);
+    CHECK(sim.state().water(15, 10) > 0.0); // voda se po ravnom terenu razlila i izvan oblaka
+
+    // oblak izvan terena se odbija
+    SimulationConfig bad = cfg;
+    bad.rainArea.x0 = 100; bad.rainArea.x1 = 120;
+    bool threw = false;
+    try { ErosionSimulation s2(map, bad); } catch (const std::exception&) { threw = true; }
+    CHECK(threw);
 }

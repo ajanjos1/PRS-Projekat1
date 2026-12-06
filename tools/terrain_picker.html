@@ -46,6 +46,10 @@
   progress { width: 100%; height: 10px; }
   canvas#preview { width: 100%; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 6px; background: #000; display: block; }
   code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 96px; gap: 6px 8px; align-items: center; margin: 6px 0; }
+  .grid2 input, .grid2 select { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; text-align: right; }
+  .grid2 select { text-align: left; }
+  #cloudSec canvas#preview { cursor: crosshair; touch-action: none; }
   footer { font-size: 11.5px; color: var(--muted); margin-top: 18px; border-top: 1px solid var(--line); padding-top: 10px; }
   @media (max-width: 760px) { body { flex-direction: column-reverse; } #side { width: 100%; max-width: none; height: 55%; border-right: 0; border-top: 1px solid var(--line); } #map { height: 45%; flex: none; } }
 </style>
@@ -54,10 +58,11 @@
 <div id="side">
   <h1>Birač terena</h1>
   <p class="muted">Odaberite dio Zemlje, a stranica će napraviti 16-bitnu height mapu i pripadni <code>.terrain.json</code>
-  (veličina ćelije, minimalna i maksimalna visina u metrima). Program <code>prs_erosion</code> ih zajedno učita i ništa ne treba unositi ručno.</p>
+  (veličina ćelije, minimalna i maksimalna visina u metrima). Zatim na pregledu terena nacrtate <b>oblak</b> (gdje pada kiša)
+  i upišete padavine. Program <code>prs_erosion</code> sve to učita – u konzoli se ništa ne unosi.</p>
 
-  <div id="linked" class="note linked" hidden><b>Povezano s programom.</b> Nakon „Generiši teren“ height mapa i metapodaci se
-  automatski šalju u <code>prs_erosion</code> – ništa ne treba preuzimati.</div>
+  <div id="linked" class="note linked" hidden><b>Povezano s programom.</b> Nakon „Generiši teren“ nacrtajte oblak i upišite
+  padavine, pa kliknite „Pokreni simulaciju“ – teren, metapodaci i padavine se šalju u <code>prs_erosion</code>, ništa ne treba preuzimati.</div>
 
   <h2>1. Područje</h2>
   <div class="row"><input id="q" type="text" placeholder="Pretraga mjesta (npr. Bjelašnica)"><button id="go">Traži</button></div>
@@ -79,21 +84,45 @@
   <div class="row"><button class="primary" id="make" disabled>Generiši teren</button></div>
   <progress id="prog" value="0" max="1" hidden></progress>
   <p id="status" class="muted"></p>
-  <canvas id="preview" hidden></canvas>
   <table id="result"></table>
-  <div id="sentNote" class="note sent" hidden></div>
-  <div class="row" id="sendRow" hidden><button class="primary" id="send">Pošalji u program</button></div>
+
+  <div id="cloudSec" hidden>
+    <h2>4. Oblak i padavine</h2>
+    <p class="muted" id="cloudHint">Povucite mišem preko pregleda terena da nacrtate oblak – kiša pada samo ispod njega.</p>
+    <canvas id="preview"></canvas>
+    <div class="row">
+      <label for="cloudShape">Oblik oblaka</label>
+      <select id="cloudShape" style="flex:1">
+        <option value="ellipse" selected>Elipsa</option>
+        <option value="rectangle">Pravougaonik</option>
+        <option value="everywhere">Cijela mapa</option>
+      </select>
+      <button id="cloudReset">Početni oblak</button>
+    </div>
+    <div class="grid2">
+      <label for="rainMm">Ukupna količina kiše (L/m² = mm)</label><input id="rainMm" type="number" min="0" step="any" value="100">
+      <label for="rainH">Trajanje kiše (sati)</label><input id="rainH" type="number" min="0" step="any" value="1">
+      <label for="runoffH">Oticanje nakon kiše, bez padavina (sati)</label><input id="runoffH" type="number" min="0" step="any" value="0">
+      <label for="boundary">Rubni uslov</label>
+      <select id="boundary"><option value="closed" selected>zatvoren (zidovi)</option><option value="open">otvoren (voda otiče)</option></select>
+    </div>
+    <table id="cloudInfo"></table>
+    <p id="rainErr" class="err"></p>
+    <div class="row" id="sendRow" hidden><button class="primary" id="send">Pokreni simulaciju</button></div>
+    <div id="sentNote" class="note sent" hidden></div>
+  </div>
+
   <div class="row" id="dl" hidden>
-    <button class="primary" id="dlBoth">Preuzmi oba fajla</button>
-    <button id="dlPng">Samo PNG</button>
-    <button id="dlJson">Samo JSON</button>
+    <button class="primary" id="dlBoth">Preuzmi sva tri fajla</button>
+    <button id="dlPng">PNG</button>
+    <button id="dlJson">.terrain.json</button>
+    <button id="dlRain">.kisa.json</button>
   </div>
   <div id="next" hidden>
     <h2>Sljedeći korak</h2>
-    <p>U programu odaberite <b>„Odaberi teren na karti“</b> – on će sam naći preuzete fajlove (folder Preuzimanja).
-    Ili iz komandne linije (JSON pored PNG-a se učita automatski):</p>
+    <p>Preuzete fajlove stavite u folder <code>tereni</code> projekta i pokrenite (padavine i oblak su u <code>.kisa.json</code>):</p>
     <p><code id="cmd"></code></p>
-    <p class="muted">Ne mijenjajte ime PNG-a i JSON-a (razlikuju se samo po nastavku). Ako sliku kasnije smanjite, program sam preračuna veličinu ćelije.</p>
+    <p class="muted">Ne mijenjajte imena fajlova (razlikuju se samo po nastavku). Ako sliku kasnije smanjite, program sam preračuna veličinu ćelije i oblak.</p>
   </div>
 
   <footer>
@@ -296,7 +325,50 @@ const TerrainPicker = (() => {
     };
   }
 
-  return { plan, buildTerrain, buildMosaic, resample, encodePng16, makeMetadata, baseName, decodeTerrarium, crc32 };
+  /* ----------------------------------------------------------------- padavine i oblak (<ime>.kisa.json) */
+  // Ista pravila kao u programu (Rainfall.cpp): ćelija je pod oblakom ako joj je SREDIŠTE unutar oblika.
+  function cloudCovers(c, x, y) {
+    const cx = x + 0.5, cy = y + 0.5;
+    if (c.shape === "everywhere") return true;
+    if (c.shape === "rectangle") return cx >= Math.min(c.x0, c.x1) && cx <= Math.max(c.x0, c.x1) && cy >= Math.min(c.y0, c.y1) && cy <= Math.max(c.y0, c.y1);
+    const rx = Math.abs(c.x1 - c.x0) / 2, ry = Math.abs(c.y1 - c.y0) / 2;
+    if (!(rx > 0) || !(ry > 0)) return false;
+    const nx = (cx - (c.x0 + c.x1) / 2) / rx, ny = (cy - (c.y0 + c.y1) / 2) / ry;
+    return nx * nx + ny * ny <= 1;
+  }
+  function cloudCells(c, w, h) {
+    if (c.shape === "everywhere") return w * h;
+    let n = 0;
+    const xa = Math.max(0, Math.floor(Math.min(c.x0, c.x1))), xb = Math.min(w - 1, Math.ceil(Math.max(c.x0, c.x1)));
+    const ya = Math.max(0, Math.floor(Math.min(c.y0, c.y1))), yb = Math.min(h - 1, Math.ceil(Math.max(c.y0, c.y1)));
+    for (let y = ya; y <= yb; ++y) for (let x = xa; x <= xb; ++x) if (cloudCovers(c, x, y)) ++n;
+    return n;
+  }
+  /** Provjera unosa (iste granice kao validateRainfallInput u programu). Vraća poruku greške ili "". */
+  function validateRain(r, w, h) {
+    if (!Number.isFinite(r.rainMillimeters) || r.rainMillimeters < 0) return "Količina kiše mora biti broj ≥ 0.";
+    if (r.rainMillimeters > 1e5) return "Količina kiše je nerealno velika (najviše 100000 L/m²).";
+    if (!Number.isFinite(r.rainHours) || r.rainHours <= 0) return "Trajanje kiše mora biti pozitivno.";
+    if (r.rainHours > 1e4) return "Trajanje kiše je nerealno dugo (najviše 10000 h).";
+    if (!Number.isFinite(r.runoffHours) || r.runoffHours < 0 || r.runoffHours > 1e4) return "Oticanje mora biti u intervalu [0, 10000] h.";
+    if (r.cloud.shape !== "everywhere" && cloudCells(r.cloud, w, h) === 0) return "Oblak ne pokriva nijednu ćeliju – nacrtajte ga ponovo.";
+    return "";
+  }
+  function makeRainSettings(t, r) {
+    const c = r.cloud, round = v => Number(v.toFixed(3));
+    const out = {
+      formatVersion: 1, kind: "prs-rain", heightmapFile: baseName(t) + ".png", width: t.width, height: t.height,
+      rainMillimeters: r.rainMillimeters, rainHours: r.rainHours, runoffHours: r.runoffHours, boundary: r.boundary,
+      cloudShape: c.shape,
+    };
+    if (c.shape !== "everywhere") Object.assign(out, { cloudX0: round(Math.min(c.x0, c.x1)), cloudY0: round(Math.min(c.y0, c.y1)), cloudX1: round(Math.max(c.x0, c.x1)), cloudY1: round(Math.max(c.y0, c.y1)) });
+    out.cloudCells = cloudCells(c, t.width, t.height);
+    out.createdBy = "PRS terrain_picker.html";
+    return out;
+  }
+
+  return { plan, buildTerrain, buildMosaic, resample, encodePng16, makeMetadata, baseName, decodeTerrarium, crc32,
+           cloudCovers, cloudCells, validateRain, makeRainSettings };
 })();
 window.TerrainPicker = TerrainPicker;
 
@@ -307,6 +379,7 @@ window.TerrainPicker = TerrainPicker;
   const $ = id => document.getElementById(id);
   const fmt = (v, d = 1) => v.toLocaleString("bs", { minimumFractionDigits: d, maximumFractionDigits: d });
   let bounds = null, rect = null, last = null, drawing = false, drawOn = false;
+  let terrain = null, baseImage = null, cloud = null;   // generisani teren, sjenčeni pregled i oblak (u pikselima slike)
 
   // Povezanost s programom: program otvara stranicu sa svog lokalnog servera (http://127.0.0.1:<port>/?token=...).
   // Otvorena kao obični fajl, stranica radi kao i prije (samo preuzimanje).
@@ -318,17 +391,20 @@ window.TerrainPicker = TerrainPicker;
     const base = last.name.replace(/\.png$/, "");
     const q = "token=" + encodeURIComponent(PROGRAM_TOKEN);
     const note = $("sentNote");
-    note.hidden = false; note.className = "note muted"; note.textContent = "Šaljem teren programu…";
+    const rain = currentRain();
+    if (!rain) return;
+    note.hidden = false; note.className = "note muted"; note.textContent = "Šaljem teren i padavine programu…";
     $("sendRow").hidden = true;
     try {
-      for (const [path, body] of [[`/upload/png?${q}&name=${encodeURIComponent(base)}`, last.png], [`/upload/json?${q}`, last.json]]) {
+      const rainBlob = new Blob([JSON.stringify(TerrainPicker.makeRainSettings(terrain, rain), null, 2)], { type: "application/json" });
+      for (const [path, body] of [[`/upload/png?${q}&name=${encodeURIComponent(base)}`, last.png], [`/upload/json?${q}`, last.json], [`/upload/rain?${q}`, rainBlob]]) {
         const r = await fetch(path, { method: "POST", body, headers: { "Content-Type": "application/octet-stream" } });
         let msg = "HTTP " + r.status;
         try { msg = (await r.json()).message || msg; } catch (e) { /* bez JSON odgovora */ }
         if (!r.ok) throw new Error(msg);
       }
       note.className = "note sent";
-      note.innerHTML = "<b>✓ Teren je poslan programu.</b> Vratite se u konzolu – simulacija se nastavlja tamo. Ovu karticu možete zatvoriti.";
+      note.innerHTML = "<b>✓ Simulacija je pokrenuta.</b> Teren, oblak i padavine su poslani programu – napredak pratite u konzoli, a rezultat se otvara u rendereru. Ovu karticu možete zatvoriti.";
     } catch (e) {
       note.className = "note warn";
       note.textContent = "Slanje nije uspjelo (" + e.message + "). Program možda više ne čeka podatke – zatvoren je ili je već primio teren. " +
@@ -448,7 +524,7 @@ window.TerrainPicker = TerrainPicker;
 
   /* generisanje, pregled i preuzimanje */
   function preview(t) {
-    const c = $("preview"); c.hidden = false; c.width = t.width; c.height = t.height;
+    const c = $("preview"); c.width = t.width; c.height = t.height;
     const g = c.getContext("2d"), img = g.createImageData(t.width, t.height);
     const cs = t.cellSizeMeters, sunX = -0.6, sunY = -0.6;             // jednostavno sjenčenje reljefa (hillshade)
     for (let y = 0; y < t.height; ++y) for (let x = 0; x < t.width; ++x) {
@@ -459,15 +535,105 @@ window.TerrainPicker = TerrainPicker;
       const h = (e[i] - t.min) / (t.max - t.min), v = Math.round(255 * (0.35 * h + 0.65 * shade));
       img.data[4 * i] = v; img.data[4 * i + 1] = v; img.data[4 * i + 2] = v; img.data[4 * i + 3] = 255;
     }
-    g.putImageData(img, 0, 0);
+    baseImage = img;
+    drawCloud();
   }
+
+  /* ---- oblak: crta se mišem na pregledu terena; koordinate su u pikselima slike (= ćelije simulacije) */
+  function defaultCloud(t) {
+    return { shape: $("cloudShape").value === "everywhere" ? "everywhere" : $("cloudShape").value,
+             x0: t.width * 0.3, y0: t.height * 0.3, x1: t.width * 0.7, y1: t.height * 0.7 };
+  }
+  function drawCloud() {
+    const c = $("preview"); if (!baseImage) return;
+    const g = c.getContext("2d");
+    g.putImageData(baseImage, 0, 0);
+    if (!cloud) return;
+    const lw = Math.max(1, c.width / 300);
+    g.save();
+    if (cloud.shape === "everywhere") {
+      g.fillStyle = "rgba(40, 120, 255, 0.22)"; g.fillRect(0, 0, c.width, c.height);
+    } else {
+      const x = Math.min(cloud.x0, cloud.x1), y = Math.min(cloud.y0, cloud.y1), w = Math.abs(cloud.x1 - cloud.x0), h = Math.abs(cloud.y1 - cloud.y0);
+      g.beginPath();
+      if (cloud.shape === "ellipse") g.ellipse(x + w / 2, y + h / 2, Math.max(w / 2, 0.01), Math.max(h / 2, 0.01), 0, 0, 2 * Math.PI);
+      else g.rect(x, y, w, h);
+      g.fillStyle = "rgba(40, 120, 255, 0.35)"; g.fill();
+      g.lineWidth = 2 * lw; g.strokeStyle = "rgba(20, 80, 220, 0.95)"; g.stroke();
+      // kapi kiše unutar oblaka (samo ukras)
+      g.clip(); g.strokeStyle = "rgba(255, 255, 255, 0.55)"; g.lineWidth = lw;
+      const step = Math.max(6, c.width / 40);
+      for (let yy = y; yy < y + h; yy += step) for (let xx = x + ((yy / step) % 2) * step / 2; xx < x + w; xx += step) {
+        g.beginPath(); g.moveTo(xx, yy); g.lineTo(xx - step * 0.15, yy + step * 0.45); g.stroke();
+      }
+    }
+    g.restore();
+  }
+  function canvasPoint(e) {
+    const c = $("preview"), r = c.getBoundingClientRect();
+    return [Math.min(Math.max((e.clientX - r.left) / r.width * c.width, 0), c.width), Math.min(Math.max((e.clientY - r.top) / r.height * c.height, 0), c.height)];
+  }
+  let dragStart = null;
+  $("preview").addEventListener("pointerdown", e => {
+    if (!terrain) return;
+    if ($("cloudShape").value === "everywhere") $("cloudShape").value = "ellipse";
+    const [x, y] = canvasPoint(e);
+    dragStart = [x, y];
+    cloud = { shape: $("cloudShape").value, x0: x, y0: y, x1: x, y1: y };
+    $("preview").setPointerCapture(e.pointerId);
+    drawCloud();
+  });
+  $("preview").addEventListener("pointermove", e => {
+    if (!dragStart) return;
+    const [x, y] = canvasPoint(e);
+    cloud.x1 = x; cloud.y1 = y;
+    drawCloud(); refreshRain();
+  });
+  const endDrag = () => { if (!dragStart) return; dragStart = null; refreshRain(); };
+  $("preview").addEventListener("pointerup", endDrag);
+  $("preview").addEventListener("pointercancel", endDrag);
+  $("cloudShape").onchange = () => {
+    if (!terrain) return;
+    const shape = $("cloudShape").value;
+    cloud = shape === "everywhere" ? { shape, x0: 0, y0: 0, x1: terrain.width, y1: terrain.height }
+                                   : (cloud && cloud.shape !== "everywhere" ? { ...cloud, shape } : defaultCloud(terrain));
+    drawCloud(); refreshRain();
+  };
+  $("cloudReset").onclick = () => { if (!terrain) return; cloud = defaultCloud(terrain); if (cloud.shape === "everywhere") cloud = { ...cloud, shape: "ellipse" }; $("cloudShape").value = cloud.shape; drawCloud(); refreshRain(); };
+
+  /** Trenutni unos padavina, ili null (uz poruku) ako nije ispravan. */
+  function currentRain() {
+    if (!terrain || !cloud) return null;
+    const r = { rainMillimeters: parseFloat($("rainMm").value), rainHours: parseFloat($("rainH").value),
+                runoffHours: $("runoffH").value === "" ? 0 : parseFloat($("runoffH").value), boundary: $("boundary").value, cloud };
+    const err = TerrainPicker.validateRain(r, terrain.width, terrain.height);
+    $("rainErr").textContent = err;
+    return err ? null : r;
+  }
+  function refreshRain() {
+    if (!terrain || !cloud) return;
+    const t = terrain, r = currentRain();
+    const cells = TerrainPicker.cloudCells(cloud, t.width, t.height), cellArea = t.cellSizeMeters * t.cellSizeMeters;
+    const km2 = cells * cellArea / 1e6, share = 100 * cells / (t.width * t.height);
+    const rainMm = parseFloat($("rainMm").value), hours = parseFloat($("rainH").value);
+    let rows = row("Oblak pokriva", `${fmt(km2, 2)} km² (${fmt(share, 1)} % mape, ${cells.toLocaleString("bs")} ćelija)`);
+    if (cloud.shape !== "everywhere") rows += row("Okvir oblaka", `${fmt(Math.abs(cloud.x1 - cloud.x0) * t.cellSizeMeters / 1000, 2)} × ${fmt(Math.abs(cloud.y1 - cloud.y0) * t.cellSizeMeters / 1000, 2)} km`);
+    if (Number.isFinite(rainMm) && Number.isFinite(hours) && hours > 0) {
+      rows += row("Intenzitet kiše", `${fmt(rainMm / hours, 1)} mm/h`) + row("Ukupno vode", `${fmt(rainMm / 1000 * cells * cellArea, 0)} m³`);
+    }
+    $("cloudInfo").innerHTML = rows;
+    $("send").disabled = !r;
+    if (last) last.rain = r ? new Blob([JSON.stringify(TerrainPicker.makeRainSettings(t, r), null, 2)], { type: "application/json" }) : null;
+    $("dlRain").disabled = $("dlBoth").disabled = !r;
+  }
+  for (const id of ["rainMm", "rainH", "runoffH", "boundary"]) $(id).addEventListener("input", refreshRain);
   function download(name, blob) {
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
   }
 
   $("make").onclick = async () => {
-    $("make").disabled = true; $("dl").hidden = true; $("next").hidden = true; $("preview").hidden = true; $("result").innerHTML = "";
+    $("make").disabled = true; $("dl").hidden = true; $("next").hidden = true; $("cloudSec").hidden = true; $("result").innerHTML = "";
     $("sentNote").hidden = true; $("sendRow").hidden = true;
     const prog = $("prog"); prog.hidden = false; prog.value = 0; $("status").className = "muted"; $("status").textContent = "Preuzimam visinske pločice…";
     try {
@@ -477,29 +643,41 @@ window.TerrainPicker = TerrainPicker;
       const png = await TerrainPicker.encodePng16(t.width, t.height, t.data16);
       const meta = TerrainPicker.makeMetadata(t, { clampSea: sea });
       const json = JSON.stringify(meta, null, 2);
-      last = { name: meta.heightmapFile, png: new Blob([png], { type: "image/png" }), json: new Blob([json], { type: "application/json" }), jsonName: meta.heightmapFile.replace(/\.png$/, ".terrain.json") };
+      last = { name: meta.heightmapFile, png: new Blob([png], { type: "image/png" }), json: new Blob([json], { type: "application/json" }),
+               jsonName: meta.heightmapFile.replace(/\.png$/, ".terrain.json"), rainName: meta.heightmapFile.replace(/\.png$/, ".kisa.json"), rain: null };
+      terrain = t;
+      if ($("cloudShape").value === "everywhere") $("cloudShape").value = "ellipse";
+      cloud = defaultCloud(t);
+      $("cloudSec").hidden = false;
       preview(t);
+      refreshRain();
       $("result").innerHTML = row("Slika", `${t.width} × ${t.height} px`) + row("Veličina ćelije", `${fmt(t.cellSizeMeters, 3)} m`)
         + row("Najniža tačka", `${fmt(t.min, 1)} m`) + row("Najviša tačka", `${fmt(t.max, 1)} m`) + row("Veličina PNG-a", `${fmt(png.length / 1024, 0)} KB`);
-      $("cmd").textContent = `prs_erosion --input ${meta.heightmapFile} --rain 100 --hours 3`;
+      $("cmd").textContent = `prs_erosion --input tereni/${meta.heightmapFile} --rain-config tereni/${last.rainName}`;
       $("dl").hidden = false;
+      $("status").className = "ok";
       if (PROGRAM_TOKEN) {
-        $("status").className = "ok"; $("status").textContent = "Gotovo.";
-        await sendToProgram();
+        $("status").textContent = "Teren je spreman. Nacrtajte oblak, upišite padavine i kliknite „Pokreni simulaciju“.";
+        $("sendRow").hidden = false;
       } else {
-        $("status").className = "ok"; $("status").textContent = "Gotovo. Preuzmite oba fajla.";
+        $("status").textContent = "Teren je spreman. Nacrtajte oblak, upišite padavine i preuzmite sva tri fajla.";
         $("next").hidden = false;
       }
+      $("cloudSec").scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (e) {
       $("status").className = "err"; $("status").textContent = "Greška: " + e.message;
     } finally { prog.hidden = true; refreshPlan(); }
   };
   $("dlPng").onclick = () => last && download(last.name, last.png);
   $("dlJson").onclick = () => last && download(last.jsonName, last.json);
-  $("dlBoth").onclick = () => { if (!last) return; download(last.name, last.png); setTimeout(() => download(last.jsonName, last.json), 400); };
+  $("dlRain").onclick = () => last && last.rain && download(last.rainName, last.rain);
+  $("dlBoth").onclick = () => {
+    if (!last || !last.rain) return;
+    download(last.name, last.png); setTimeout(() => download(last.jsonName, last.json), 400); setTimeout(() => download(last.rainName, last.rain), 800);
+  };
 
   // za testiranje
-  window.__picker = { setBounds, map };
+  window.__picker = { setBounds, map, getCloud: () => cloud, setCloud: c => { cloud = c; drawCloud(); refreshRain(); } };
 })();
 </script>
 </body>

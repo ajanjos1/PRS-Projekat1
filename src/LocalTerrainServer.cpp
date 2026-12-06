@@ -280,6 +280,7 @@ namespace prs
         _name.clear();
         _png.clear();
         _json.clear();
+        _rain.clear();
         return {};
     }
 
@@ -297,9 +298,10 @@ namespace prs
 
     ReceivedTerrain TerrainReceiver::take()
     {
-        ReceivedTerrain r{_name.empty() ? std::string("teren") : _name, std::move(_png), std::move(_json)};
+        ReceivedTerrain r{_name.empty() ? std::string("teren") : _name, std::move(_png), std::move(_json), std::move(_rain)};
         _png.clear();
         _json.clear();
+        _rain.clear();
         _name.clear();
         return r;
     }
@@ -360,7 +362,7 @@ namespace prs
         {
             respondJson(c, 200, "OK", true, complete() ? "primljeno" : "čekam");
         }
-        else if (r.method == "POST" && (r.path == "/upload/png" || r.path == "/upload/json"))
+        else if (r.method == "POST" && (r.path == "/upload/png" || r.path == "/upload/json" || r.path == "/upload/rain"))
         {
             if (queryParam(r.query, "token") != _token)
             {
@@ -380,6 +382,20 @@ namespace prs
                     _png.assign(r.body.begin(), r.body.end());
                     _name = sanitizeTerrainName(queryParam(r.query, "name"));
                     respondJson(c, 200, "OK", true, "PNG primljen");
+                }
+            }
+            else if (r.path == "/upload/rain")
+            {
+                try
+                {
+                    parseRainSettings(r.body); // provjera prije prihvatanja
+                    _rain = r.body;
+                    respondJson(c, 200, "OK", true, "padavine primljene");
+                }
+                catch (const std::exception& e)
+                {
+                    _lastMessage = std::string("odbijeni podaci o padavinama: ") + e.what();
+                    respondJson(c, 400, "Bad Request", false, e.what());
                 }
             }
             else

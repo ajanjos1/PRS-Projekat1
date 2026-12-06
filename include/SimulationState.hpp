@@ -18,6 +18,9 @@
 
 #include "Grid2D.hpp"
 
+#include <cstdint>
+#include <vector>
+
 namespace prs
 {
     // Ispod ovoliko ćelija se posao ne dijeli na niti: paljenje i sinhronizacija niti tada košta više
@@ -42,6 +45,10 @@ namespace prs
         Grid2D<double> velocityX, velocityY;                     // u, v
         Grid2D<double> maxWaterDepth;  // dijagnostika: najveća dubina vode u toku simulacije [m]
 
+        // Oblak (vidi RainArea): 1 = ćelija prima kišu, 0 = ne prima. Prazno = kiša pada na cijelu mapu.
+        std::vector<std::uint8_t> rainMask;
+        std::size_t rainCells = 0; // broj ćelija koje primaju kišu
+
         void allocate(int w, int h, double cell)
         {
             width = w;
@@ -51,6 +58,8 @@ namespace prs
                                       &sedimentNext, &sedimentPerOutflow, &fluxLeft, &fluxRight, &fluxTop,
                                       &fluxBottom, &velocityX, &velocityY, &maxWaterDepth})
                 g->resize(w, h, 0.0);
+            rainMask.clear();
+            rainCells = cellCount();
         }
 
         std::size_t cellCount() const { return terrain.size(); }

@@ -26,7 +26,7 @@ namespace prs
             const double dEta = etaHere - etaNb;
             const double h = std::max(etaHere, etaNb) - std::max(bHere, bNb);
             const double hs = std::max(h, minDepth);
-            const double h73 = hs * hs * cubeRootPositive(hs);
+            const double h73 = powSevenThirds(hs);
             const double f0 = fOld + gravityDt * std::min(h, depthCap) * dEta;
             const double fTrenje = f0 * h73 / (h73 + frictionCoefficient * fOld);
             const double f = (frictionCoefficient > 0.0 && fOld > 0.0) ? fTrenje : f0;
@@ -299,12 +299,25 @@ namespace prs
                     }
 
                 const double rd = _cfg.rainfall.depthAddedBetween(tn, tn + dtb);
-                if (rd > 0.0)
+                if (rd > 0.0 && s.rainMask.empty())
                 {
                     for (int y = y0; y < y1; ++y)
                         for (int x = x0; x < x1; ++x)
                             d[idx(x, y)] += rd;
                     rainVolume += rd * area * static_cast<double>((x1 - x0) * (y1 - y0));
+                }
+                else if (rd > 0.0)
+                {
+                    // Oblak: kiša samo na ćelije pod maskom.
+                    std::size_t wet = 0;
+                    for (int y = y0; y < y1; ++y)
+                        for (int x = x0; x < x1; ++x)
+                            if (s.rainMask[idx(x, y)])
+                            {
+                                d[idx(x, y)] += rd;
+                                ++wet;
+                            }
+                    rainVolume += rd * area * static_cast<double>(wet);
                 }
                 cellUpdates += static_cast<std::int64_t>((x1 - x0) * (y1 - y0));
             }

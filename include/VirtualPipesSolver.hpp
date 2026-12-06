@@ -52,8 +52,9 @@ namespace prs
 
         const WaterFlowParameters& parameters() const { return _p; }
 
-        // Korak 1: ravnomjerno dodaje sloj vode (kiša). Vraća dodanu zapreminu [m³].
-        double addUniformWater(SimulationState& s, double depthMeters) const;
+        // Korak 1: kiša – dodaje sloj vode debljine depthMeters svakoj ćeliji pod oblakom (s.rainMask; prazna
+        // maska = cijela mapa). Vraća dodanu zapreminu [m³].
+        double addRain(SimulationState& s, double depthMeters) const;
 
         // Koraci 2–4: visine vodenih površina, protoci kroz virtuelne cijevi, ograničenje dostupnom vodom.
         // Čita b i d (i kod susjeda), piše f^L, f^R, f^T, f^B i d1 samo za svoju ćeliju.

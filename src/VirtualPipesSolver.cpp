@@ -7,12 +7,25 @@
 #include <omp.h>
 #endif
 
+#include "VirtualPipesKernels.hpp"
+
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
+
+#if defined(PRS_HAS_AVX2_KERNELS)
+#if defined(_MSC_VER)
+#include <intrin.h>
+#else
+#include <cpuid.h>
+#endif
+#endif
 
 // `omp simd` je samo savjet kompajleru da vektorizuje petlju (rezultat je isti). MSVC ga prihvata tek uz
 // /openmp:experimental, a taj prekidač isključuje /openmp:llvm koji treba za reduction(max : ...), pa se na MSVC-u
-// izostavlja; kompajler petlju vektorizuje i sam. Na GCC-u i Clangu ostaje kao i prije.
+// izostavlja. Zato unutrašnje petlje imaju i ručnu AVX2 verziju (VirtualPipesAvx2.cpp), koja radi na svim
+// kompajlerima; `omp simd` ostaje za skalarnu verziju na GCC-u i Clangu (npr. ARM/NEON).
 #if defined(_OPENMP) && !defined(_MSC_VER)
 #define PRS_OMP_SIMD _Pragma("omp simd")
 #else
@@ -21,17 +34,78 @@
 
 namespace prs
 {
+    namespace kernels
+    {
+        namespace
+        {
+            // Ima li procesor AVX2 i čuva li operativni sistem YMM registre (bit OSXSAVE + XGETBV).
+            bool cpuHasAvx2()
+            {
+#if defined(PRS_HAS_AVX2_KERNELS)
+#if defined(_MSC_VER)
+                int r[4] = {};
+                __cpuid(r, 0);
+                if (r[0] < 7)
+                    return false;
+                __cpuid(r, 1);
+                const bool osxsave = (r[2] & (1 << 27)) != 0, avx = (r[2] & (1 << 28)) != 0;
+                if (!osxsave || !avx || (_xgetbv(0) & 0x6) != 0x6)
+                    return false;
+                __cpuidex(r, 7, 0);
+                return (r[1] & (1 << 5)) != 0;
+#else
+                __builtin_cpu_init();
+                return __builtin_cpu_supports("avx2");
+#endif
+#else
+                return false;
+#endif
+            }
+        }
+
+        bool simdEnabled()
+        {
+            static const bool enabled = [] {
+                // PRS_SIMD=0: samo skalarni kod (za mjerenje ubrzanja). MSVC traži _dupenv_s umjesto getenv.
+#if defined(_MSC_VER)
+                char* env = nullptr;
+                std::size_t len = 0;
+                _dupenv_s(&env, &len, "PRS_SIMD");
+                const bool off = env && std::strcmp(env, "0") == 0;
+                std::free(env);
+#else
+                const char* env = std::getenv("PRS_SIMD");
+                const bool off = env && std::strcmp(env, "0") == 0;
+#endif
+                return cpuHasAvx2() && !off;
+            }();
+            return enabled;
+        }
+    }
+
     VirtualPipesSolver::VirtualPipesSolver(const WaterFlowParameters& parameters) : _p(parameters) {}
 
-    double VirtualPipesSolver::addUniformWater(SimulationState& s, double depthMeters) const
+    double VirtualPipesSolver::addRain(SimulationState& s, double depthMeters) const
     {
         if (depthMeters <= 0.0)
             return 0.0;
         double* d = s.water.data();
-        const std::size_t n = s.cellCount();
-        for (std::size_t i = 0; i < n; ++i)
-            d[i] += depthMeters;
-        return depthMeters * s.cellArea() * static_cast<double>(n);
+        const std::ptrdiff_t n = static_cast<std::ptrdiff_t>(s.cellCount());
+        if (s.rainMask.empty())
+        {
+#pragma omp parallel for schedule(static) if (s.cellCount() >= kMinCelijaZaParalelizaciju)
+            for (std::ptrdiff_t i = 0; i < n; ++i)
+                d[i] += depthMeters;
+        }
+        else
+        {
+            // Bez grananja: maska je 0 ili 1, pa je depth * 1 = depth i d + 0 = d (bit-tačno).
+            const std::uint8_t* m = s.rainMask.data();
+#pragma omp parallel for schedule(static) if (s.cellCount() >= kMinCelijaZaParalelizaciju)
+            for (std::ptrdiff_t i = 0; i < n; ++i)
+                d[i] += depthMeters * static_cast<double>(m[i]);
+        }
+        return depthMeters * s.cellArea() * static_cast<double>(s.rainCells);
     }
 
     double VirtualPipesSolver::pipeOutflow(double fOld, double terrainHere, double surfaceHere,
@@ -57,7 +131,7 @@ namespace prs
         // (Imenilac je > 0, pa ne mijenja znak; za fOld = 0 jednak je 1.)
         if (frictionCoefficient > 0.0 && fOld > 0.0)
         {
-            const double h73 = flowDepth * flowDepth * cubeRootPositive(flowDepth); // h^(7/3)
+            const double h73 = powSevenThirds(flowDepth); // h^(7/3)
             // Algebarski isto kao  f /= 1 + c·fOld/h73, ali s JEDNIM dijeljenjem umjesto dva:
             //     f / (1 + c·fOld/h73)  =  f·h73 / (h73 + c·fOld)        (h73 > 0)
             f = f * h73 / (h73 + frictionCoefficient * fOld);
@@ -92,7 +166,7 @@ namespace prs
             const double dEta = etaHere - etaNb;                                        // Δη
             const double h = std::max(etaHere, etaNb) - std::max(bHere, bNb);           // dubina toka
             const double hs = std::max(h, minDepth);                                    // sigurna za kubni korijen
-            const double h73 = hs * hs * cubeRootPositive(hs);                          // h^(7/3)
+            const double h73 = powSevenThirds(hs);                          // h^(7/3)
 
             const double f0 = fOld + gravityDt * std::min(h, depthCap) * dEta;
             const double fTrenje = f0 * h73 / (h73 + frictionCoefficient * fOld);       // jedno dijeljenje
@@ -122,6 +196,9 @@ namespace prs
         double* fR = s.fluxRight.data();
         double* fT = s.fluxTop.data();
         double* fB = s.fluxBottom.data();
+        const bool simd = kernels::simdEnabled();
+        const kernels::FluxArgs fluxArgs{b, d, d1, fL, fR, fT, fB, static_cast<std::ptrdiff_t>(W), gravityDt, friction,
+                                         minDepth, depthCap, dt, area};
 
         // Susjed izvan mreže kod otvorenog ruba: isto dno kao ćelija, bez vode (slobodan izliv).
         // Kod zatvorenog ruba cijev ne postoji (zid) -> protok 0.
@@ -228,8 +305,13 @@ namespace prs
                     }
                     continue;
                 }
+                // AVX2: 4 ćelije odjednom; vraća prvu ćeliju koju nije obradila (ostatak bloka < 4 ćelije).
+                int xs = x0;
+                if (simd)
+                    xs = static_cast<int>(kernels::fluxInteriorAvx2(fluxArgs, red + static_cast<std::size_t>(x0),
+                                                                    red + static_cast<std::size_t>(x1)) - red);
             PRS_OMP_SIMD
-            for (int x = x0; x < x1; ++x)
+            for (int x = xs; x < x1; ++x)
             {
                 const std::size_t i = red + static_cast<std::size_t>(x);
                 const double di = d[i];
@@ -295,13 +377,17 @@ namespace prs
         double boundaryOut = 0.0; // [m³/s], pomnoži se sa dt na kraju
         // Lokalne promjenjive za redukcije (OpenMP ne dozvoljava redukciju po članu strukture).
         double negCorrection = 0.0, maxWave = 0.0, maxSpeed2 = 0.0, maxDepth = 0.0;
+        const bool simd = kernels::simdEnabled();
+        const kernels::WaterArgs waterArgs{d1, fL, fR, fT, fB, d, u, v, dMax, static_cast<std::ptrdiff_t>(W), dtOverArea,
+                                           area, l, minDepth, froudeLimit2, g, waveDepthCap};
 
 #pragma omp parallel for schedule(guided) if (s.cellCount() >= kMinCelijaZaParalelizaciju) \
     reduction(+ : boundaryOut, negCorrection) reduction(max : maxWave, maxSpeed2, maxDepth)
         for (int y = 0; y < H; ++y)
         {
-            for (int x = 0; x < W; ++x)
-            {
+            // Jedna ćelija, skalarno, s provjerama ruba. Lambda je NAMJERNO unutar petlje: tako hvata privatne
+            // (po niti) kopije redukcijskih promjenjivih, a ne zajedničke.
+            const auto cell = [&](int x) {
                 const std::size_t i = s.water.index(x, y);
                 const double outL = fL[i], outR = fR[i], outT = fT[i], outB = fB[i];
                 // Ulaz = ono što susjedi šalju PREMA ovoj ćeliji.
@@ -362,7 +448,25 @@ namespace prs
                 maxWave = std::max(maxWave, wave);
                 maxSpeed2 = std::max(maxSpeed2, ui * ui + vi * vi); // kvadrat; korijen na kraju
                 maxDepth = std::max(maxDepth, after);
+            };
+
+            if (!simd || y == 0 || y == H - 1 || W < 3)
+            {
+                for (int x = 0; x < W; ++x)
+                    cell(x);
+                continue;
             }
+            // Unutrašnji red: rubne kolone skalarno, sredina AVX2 (4 ćelije odjednom), ostatak (< 4) skalarno.
+            cell(0);
+            const std::size_t red = s.water.index(0, y);
+            kernels::WaterAccum acc{0.0, maxWave, maxSpeed2, maxDepth};
+            const int xs = static_cast<int>(kernels::waterInteriorAvx2(waterArgs, red + 1, red + static_cast<std::size_t>(W - 1), acc) - red);
+            negCorrection += acc.negCorrection;
+            maxWave = acc.maxWave;
+            maxSpeed2 = acc.maxSpeed2;
+            maxDepth = acc.maxDepth;
+            for (int x = xs; x < W; ++x)
+                cell(x);
         }
         st.negativeDepthCorrection = negCorrection;
         st.maxWaveSpeed = maxWave;
@@ -388,8 +492,11 @@ namespace prs
         double removed = 0.0;
         double remaining = 0.0;
         double* d = s.water.data();
-        const std::size_t n = s.cellCount();
-        for (std::size_t i = 0; i < n; ++i)
+        const std::ptrdiff_t n = static_cast<std::ptrdiff_t>(s.cellCount());
+        // Svaka ćelija gubi samo svoju vodu (nezavisno); zbir i maksimum se skupljaju redukcijom.
+#pragma omp parallel for schedule(static) if (s.cellCount() >= kMinCelijaZaParalelizaciju) \
+    reduction(+ : removed) reduction(max : remaining)
+        for (std::ptrdiff_t i = 0; i < n; ++i)
         {
             const double loss = std::min(d[i], potential);
             d[i] -= loss;

@@ -297,7 +297,9 @@ namespace prs
               << " mm = " << fmt(c.rainfall.totalMeters()) << " m of water\n"
               << "Rain duration:        " << duration(c.rainSeconds()) << "\n"
               << "Intensity:            " << fmt(c.rainfall.intensityMillimetersPerHour()) << " mm/h = "
-              << sci(c.rainfall.intensityMetersPerSecond()) << " m/s (uniform in space and time)\n"
+              << sci(c.rainfall.intensityMetersPerSecond()) << " m/s (uniform in time, uniform under the cloud)\n"
+              << "Rain area (cloud):    " << c.rainArea.describe() << ", "
+              << c.rainArea.coveredCells(run.raster.width, run.raster.height) << " cells\n"
               << "Runoff after rain:    " << duration(c.runoffSeconds()) << " (no rainfall)\n"
               << "Total simulated time: " << duration(c.totalSeconds()) << "\n\n";
 
@@ -409,6 +411,12 @@ namespace prs
                 .num("durationHours", c.rainfall.durationHours)
                 .num("intensityMillimetersPerHour", c.rainfall.intensityMillimetersPerHour())
                 .num("intensityMetersPerSecond", c.rainfall.intensityMetersPerSecond())
+                .str("cloudShape", toString(c.rainArea.shape))
+                .num("cloudX0", c.rainArea.x0)
+                .num("cloudY0", c.rainArea.y0)
+                .num("cloudX1", c.rainArea.x1)
+                .num("cloudY1", c.rainArea.y1)
+                .integer("cloudCells", static_cast<std::int64_t>(c.rainArea.coveredCells(run.raster.width, run.raster.height)))
                 .num("runoffHours", c.runoffHours)
                 .num("totalSimulatedSeconds", c.totalSeconds());
             flow.num("gravity", c.flow.gravity)

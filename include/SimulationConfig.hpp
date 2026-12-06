@@ -90,6 +90,7 @@ namespace prs
     struct SimulationConfig
     {
         RainfallEvent rainfall;
+        RainArea rainArea; // oblak: gdje pada kiša (podrazumijevano cijela mapa)
         double runoffHours = 0.0; // period oticanja NAKON kiše (bez padavina) [h] – zaseban parametar
         WaterFlowParameters flow;
         ErosionParameters erosion;

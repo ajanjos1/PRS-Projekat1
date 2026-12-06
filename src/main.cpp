@@ -133,6 +133,7 @@ namespace
         std::string outputDirectory; // prazno = output/<ime_ulaza>
         bool writeCsv = false;
         std::string terrainJson;     // --terrain-json: metapodaci iz birača terena (prazno = traži <ime>.terrain.json)
+        std::string rainJson;        // --rain-config: padavine i oblak iz birača terena (<ime>.kisa.json)
         bool render = true;          // na kraju prikaži erodirani teren u rendereru (--no-render isključuje)
     };
 
@@ -252,7 +253,9 @@ namespace
         const fs::path folder = "tereni";
         fs::create_directories(folder);
         std::string name = r.name;
-        for (int k = 2; fs::exists(folder / (name + ".png")) || fs::exists(folder / (name + ".terrain.json")); ++k)
+        for (int k = 2; fs::exists(folder / (name + ".png")) || fs::exists(folder / (name + ".terrain.json")) ||
+                        fs::exists(folder / (name + ".kisa.json"));
+             ++k)
             name = r.name + "_" + std::to_string(k);
         const fs::path png = folder / (name + ".png");
         {
@@ -266,6 +269,12 @@ namespace
             f << r.json;
             if (!f)
                 throw std::runtime_error("Ne mogu zapisati metapodatke terena");
+        }
+        {
+            std::ofstream f(rainSettingsSidecar(png), std::ios::binary);
+            f << r.rain;
+            if (!f)
+                throw std::runtime_error("Ne mogu zapisati podatke o padavinama");
         }
         return pathToUtf8(png);
     }
@@ -283,7 +292,8 @@ namespace
         const bool pageOpened = openUrl(server.url());
         out << "\n" << (pageOpened ? "Otvaram birač terena u pregledniku:" : "  ! Preglednik se nije otvorio automatski. Otvorite ovu adresu:")
             << "\n  " << server.url() << "\n\n"
-            << "Odaberite područje i kliknite „Generiši teren“ – podaci stižu u program automatski.\n"
+            << "Odaberite područje i kliknite „Generiši teren“, pa na pregledu terena nacrtajte oblak, upišite\n"
+            << "padavine i kliknite „Pokreni simulaciju“ – sve stiže u program automatski.\n"
             << "Čekam teren iz preglednika... (Enter = odustani)\n"
             << std::flush;
         while (true)
@@ -307,7 +317,7 @@ namespace
             const std::string png = saveReceivedTerrain(received);
             out << "\nTeren je primljen iz preglednika (" << received.png.size() / 1024 << " KB) i spremljen:\n  "
                 << pathToUtf8(fs::absolute(pathFromUtf8(png))) << "\n  " << pathToUtf8(fs::absolute(terrainMetadataSidecar(pathFromUtf8(png))))
-                << "\n";
+                << "\n  " << pathToUtf8(fs::absolute(rainSettingsSidecar(pathFromUtf8(png)))) << "\n";
             return png;
         }
         catch (const std::exception& e)
@@ -394,6 +404,10 @@ namespace
         out << "Kiša: " << num(c.rainfall.totalMillimeters) << " L/m2 (= " << num(c.rainfall.totalMillimeters) << " mm)\n"
             << "Trajanje kiše: " << num(c.rainfall.durationHours) << " h\n"
             << "Intenzitet kiše: " << num(c.rainfall.intensityMillimetersPerHour()) << " mm/h\n"
+            << "Oblak (gdje pada kiša): " << c.rainArea.describe() << ", " << c.rainArea.coveredCells(info.width, info.height)
+            << " ćelija = " << fixed(100.0 * static_cast<double>(c.rainArea.coveredCells(info.width, info.height)) /
+                                      (static_cast<double>(info.width) * info.height), 1)
+            << " % mape\n"
             << "Oticanje nakon kiše: " << num(c.runoffHours) << " h (bez padavina)\n"
             << "Simulirano vrijeme: " << num(c.totalSeconds()) << " s\n"
             << "Veličina mreže: " << info.width << " x " << info.height << " (ćelije od " << num(job.scale.cellSizeMeters)
@@ -436,7 +450,18 @@ namespace
             << "Simulirano vrijeme: " << num(st.simulatedSeconds / 3600.0) << " h (" << num(job.config.rainfall.durationHours)
             << " h kiše + " << num(job.config.runoffHours) << " h oticanja)\n"
             << "Vrijeme izvršavanja: " << fixed(st.wallSeconds, 2) << " s (" << st.steps << " vremenskih koraka, dt "
-            << num(st.minTimeStep, 3) << " .. " << num(st.maxTimeStep, 3) << " s)\n\n"
+            << num(st.minTimeStep, 3) << " .. " << num(st.maxTimeStep, 3) << " s)\n";
+        if (!st.localTimeStepping)
+        {
+            static const char* names[SimulationStatistics::kPhaseCount] = {"kiša", "protoci (cijevi)", "voda i brzina",
+                                                                            "erozija", "transport sedimenta", "gubici"};
+            out << "Vrijeme po fazama:";
+            for (int k = 0; k < SimulationStatistics::kPhaseCount; ++k)
+                if (st.phaseSeconds[k] >= 0.005)
+                    out << (k ? ", " : " ") << names[k] << " " << fixed(st.phaseSeconds[k], 2) << " s";
+            out << "\n";
+        }
+        out << "\n"
             << "Ukupno erodirani materijal: " << fixed(st.grossErodedVolume, 2) << " m3 (zbir svih događaja erozije)\n"
             << "Ukupno istaloženi materijal: " << fixed(st.grossDepositedVolume + st.settledAtEndVolume, 2)
             << " m3 (uključujući " << fixed(st.settledAtEndVolume, 2) << " m3 istaloženo na kraju)\n"
@@ -547,16 +572,9 @@ namespace
     }
 
     // ------------------------------------------------------------------ interaktivni način
-    std::optional<std::string> nonNegative(double v)
-    {
-        if (v < 0.0)
-            return std::string("Vrijednost ne može biti negativna.");
-        return std::nullopt;
-    }
-
-    // Teren primljen iz birača: učita sliku i njene metapodatke (skala terena), pa pita samo za kišu.
-    // Vraća false ako je korisnik zatvorio ulaz (EOF).
-    bool interactiveSession(Prompter& ask, std::ostream& out, const std::string& terrainPath)
+    // Teren primljen iz birača: učita sliku, njene metapodatke (skala terena) i padavine s oblakom (sve uneseno u
+    // pregledniku), pa pokrene simulaciju. Vraća false ako je korisnik zatvorio ulaz (EOF).
+    bool interactiveSession(std::ostream& out, const std::string& terrainPath)
     {
         Job job;
         job.inputPath = terrainPath;
@@ -590,30 +608,25 @@ namespace
             return true;
         }
 
-        // 3) kiša
-        section(out, "KONFIGURACIJA KIŠE");
-        const auto rain = ask.askNumber("Ukupna količina kiše (L/m2 = mm)", std::nullopt, [](double v) -> std::optional<std::string> {
-            return validateRainfallInput(v, 1.0);
-        });
-        if (!rain)
-            return false;
-        const auto hours = ask.askNumber("Trajanje kiše (sati)", std::nullopt, [&](double v) -> std::optional<std::string> {
-            return validateRainfallInput(*rain, v);
-        });
-        if (!hours)
-            return false;
-        job.config.rainfall.totalMillimeters = *rain;
-        job.config.rainfall.durationHours = *hours;
-        out << "Prosječni intenzitet: " << num(job.config.rainfall.intensityMillimetersPerHour()) << " mm/h\n";
-        const auto runoff = ask.askNumber("Period oticanja nakon kiše, bez padavina (sati)", 0.0, nonNegative);
-        if (!runoff)
-            return false;
-        job.config.runoffHours = *runoff;
-        const auto boundary = ask.askChoice("Rubni uslov (zatvoren = zidovi, otvoren = voda može napustiti mapu)", "zatvoren",
-                                            "otvoren", "zatvoren", "closed", "open");
-        if (!boundary)
-            return false;
-        job.config.flow.boundary = (*boundary == "otvoren") ? BoundaryCondition::Open : BoundaryCondition::Closed;
+        // 3) kiša i oblak – uneseni u pregledniku (<ime>.kisa.json), u konzoli se ništa ne pita
+        section(out, "KIŠA I OBLAK (iz preglednika)");
+        try
+        {
+            const RainSettings rain = loadRainSettings(rainSettingsSidecar(pathFromUtf8(terrainPath)));
+            if (const std::string areaProblem = applyRainSettings(rain, job.config, info.width, info.height); !areaProblem.empty())
+            {
+                out << "  ! " << areaProblem << "\n";
+                return true;
+            }
+        }
+        catch (const std::exception& e)
+        {
+            out << "  ! Podaci o padavinama nisu upotrebljivi: " << e.what() << "\n";
+            return true;
+        }
+        out << "Kiša: " << num(job.config.rainfall.totalMillimeters) << " L/m2 za " << num(job.config.rainfall.durationHours)
+            << " h (" << num(job.config.rainfall.intensityMillimetersPerHour()) << " mm/h), oblak: " << job.config.rainArea.describe()
+            << "\n";
 
         const std::string problem = job.config.validate();
         if (!problem.empty())
@@ -624,15 +637,8 @@ namespace
 
         const Heightmap map = makeHeightmap(raster.normalized, job.scale, false, baseNameOf(job.inputPath));
         printSummary(out, job, info);
-        const auto start = ask.askYesNo("\nPokrenuti simulaciju?", std::nullopt);
-        if (!start)
-            return false;
-        if (!*start)
-        {
-            out << "Simulacija je otkazana.\n";
-            return true;
-        }
-        runJob(job, map, info, out);
+        runJob(job, map, info, out); // pokrenuto dugmetom „Pokreni simulaciju“ u pregledniku
+
         return true;
     }
 
@@ -660,7 +666,7 @@ namespace
                 const auto received = receiveFromBrowser(ask, std::cout, *html, eof);
                 if (eof)
                     return 0;
-                if (received && !interactiveSession(ask, std::cout, *received))
+                if (received && !interactiveSession(std::cout, *received))
                     return 0;
             }
             else if (c == "2" || c == "q" || c == "exit" || c == "izlaz")
@@ -685,9 +691,14 @@ namespace
             << "  --input FAJL        teren iz birača terena (npr. tereni/<ime>.png); uz njega mora postojati\n"
             << "                      <ime>.terrain.json sa skalom terena (nema ručnog unosa skale)\n"
             << "  --rain MM           ukupna količina kiše u L/m2 (= mm), >= 0\n"
-            << "  --hours H           trajanje kiše u satima, > 0\n\n"
+            << "  --hours H           trajanje kiše u satima, > 0\n"
+            << "  (ili umjesto --rain/--hours) --rain-config F   padavine i oblak iz birača terena (<ime>.kisa.json)\n\n"
             << "Teren:\n"
             << "  --terrain-json F    metapodaci terena iz birača (zadano: <ime slike>.terrain.json pored slike)\n\n"
+            << "Kiša:\n"
+            << "  --rain-config F     <ime>.kisa.json iz birača: količina, trajanje, oticanje, rubni uslov i oblak\n"
+            << "  --cloud OBLIK:x0,y0,x1,y1  oblak (kiša samo ispod njega); OBLIK = ellipse/elipsa ili rectangle/pravougaonik,\n"
+            << "                      koordinate u pikselima height mape (okvir oblaka); zadano: kiša na cijelu mapu\n\n"
             << "Simulacija:\n"
             << "  --runoff H          period oticanja nakon kiše, bez padavina (sati) [zadano 0]\n"
             << "  --boundary B        closed | open (ili zatvoren | otvoren)  [zadano closed]\n"
@@ -724,6 +735,7 @@ namespace
         bool version = false;
         bool rainGiven = false;
         bool hoursGiven = false;
+        bool cloudGiven = false; // --cloud (ima prednost pred oblakom iz --rain-config)
         double localBlock = 16.0;  // --lts-block (cijeli broj)
         double localLevels = 6.0;  // --lts-levels (cijeli broj)
     };
@@ -776,7 +788,38 @@ namespace
                 job.config.erosion.enabled = false;
             else if (a == "--no-settle")
                 job.config.erosion.settleSuspendedSedimentAtEnd = false;
-            else if (a == "--input" || a == "--out" || a == "--boundary" || a == "--terrain-json")
+            else if (a == "--cloud")
+            {
+                const auto v = needValue();
+                if (!v)
+                    return "Opcija --cloud traži vrijednost (npr. ellipse:10,20,200,150).";
+                const std::size_t colon = v->find(':');
+                const auto shape = parseRainShape(colon == std::string::npos ? *v : v->substr(0, colon));
+                if (!shape)
+                    return "--cloud: nepoznat oblik (ellipse/elipsa, rectangle/pravougaonik, everywhere/cijela).";
+                job.config.rainArea = RainArea{};
+                job.config.rainArea.shape = *shape;
+                if (*shape != RainArea::Shape::Everywhere)
+                {
+                    double c[4] = {};
+                    std::string rest = colon == std::string::npos ? std::string{} : v->substr(colon + 1);
+                    for (int k = 0; k < 4; ++k)
+                    {
+                        const std::size_t comma = rest.find(k < 3 ? ',' : '\0');
+                        const auto value = console::parseNumber(rest.substr(0, comma));
+                        if (!value)
+                            return "--cloud: koordinate moraju biti 4 broja x0,y0,x1,y1 (npr. ellipse:10,20,200,150).";
+                        c[k] = *value;
+                        rest = comma == std::string::npos ? std::string{} : rest.substr(comma + 1);
+                    }
+                    job.config.rainArea.x0 = c[0];
+                    job.config.rainArea.y0 = c[1];
+                    job.config.rainArea.x1 = c[2];
+                    job.config.rainArea.y1 = c[3];
+                }
+                cl.cloudGiven = true;
+            }
+            else if (a == "--input" || a == "--out" || a == "--boundary" || a == "--terrain-json" || a == "--rain-config")
             {
                 const auto v = needValue();
                 if (!v)
@@ -787,6 +830,8 @@ namespace
                     job.outputDirectory = console::stripQuotes(*v);
                 else if (a == "--terrain-json")
                     job.terrainJson = console::stripQuotes(*v);
+                else if (a == "--rain-config")
+                    job.rainJson = console::stripQuotes(*v);
                 else if (*v == "closed" || *v == "zatvoren")
                     job.config.flow.boundary = BoundaryCondition::Closed;
                 else if (*v == "open" || *v == "otvoren")
@@ -834,9 +879,9 @@ namespace
             return 0;
         }
         Job& job = cl.job;
-        if (job.inputPath.empty() || !cl.rainGiven || !cl.hoursGiven)
+        if (job.inputPath.empty() || (job.rainJson.empty() && (!cl.rainGiven || !cl.hoursGiven)))
         {
-            std::cerr << "GREŠKA: komandna linija traži --input, --rain i --hours (ili pokrenite program bez argumenata).\n";
+            std::cerr << "GREŠKA: komandna linija traži --input i --rain s --hours (ili --rain-config), ili pokrenite program bez argumenata.\n";
             return 1;
         }
         if (const auto rainProblem = validateRainfallInput(job.config.rainfall.totalMillimeters, job.config.rainfall.durationHours))
@@ -864,6 +909,33 @@ namespace
         }
         const RasterInfo info = raster.info;
         printRasterInfo(std::cout, info);
+
+        // Padavine i oblak iz birača (--rain-config); --rain, --hours i --cloud iz komandne linije imaju prednost.
+        if (!job.rainJson.empty())
+        {
+            try
+            {
+                const RainSettings rain = loadRainSettings(pathFromUtf8(job.rainJson));
+                const SimulationConfig given = job.config;
+                applyRainSettings(rain, job.config, info.width, info.height);
+                if (cl.rainGiven)
+                    job.config.rainfall.totalMillimeters = given.rainfall.totalMillimeters;
+                if (cl.hoursGiven)
+                    job.config.rainfall.durationHours = given.rainfall.durationHours;
+                if (cl.cloudGiven)
+                    job.config.rainArea = given.rainArea;
+            }
+            catch (const std::exception& e)
+            {
+                std::cerr << "GREŠKA: " << e.what() << "\n";
+                return 1;
+            }
+        }
+        if (const std::string areaProblem = job.config.rainArea.validate(info.width, info.height); !areaProblem.empty())
+        {
+            std::cerr << "GREŠKA: " << areaProblem << "\n";
+            return 1;
+        }
 
         // Skala terena dolazi isključivo iz metapodataka birača terena (--terrain-json ili <ime>.terrain.json pored slike).
         std::string metaError;
