@@ -134,8 +134,13 @@ na karti**:
 5. Klikni **Pokreni simulaciju**: stranica pošalje programu teren, metapodatke i padavine (`<ime>.kisa.json`).
    Program ih spremi u `tereni/` (`.png`, `.terrain.json`, `.kisa.json`), ispiše sažetak i **odmah pokrene
    simulaciju** – u konzoli se ništa ne unosi.
+6. **Napredak se prati u pregledniku** (odjeljak „5. Napredak simulacije“): traka napretka, simulirano vrijeme,
+   broj koraka i Δt, proteklo i procijenjeno preostalo vrijeme, broj niti; na kraju sažetak (erodirano/istaloženo,
+   folder s rezultatima). Stranica to čita sa `GET /progress` svakih ~0,7 s; server odgovara iz pozadinske dretve,
+   pa radi i dok glavna dretva računa. U konzoli ostaju samo trajni redovi na svakih 5 %. Nakon simulacije u istoj
+   kartici se može odmah odabrati sljedeći teren.
 
-Dok program čeka preglednik, **Enter** prekida čekanje i vraća u meni. Upload bez ispravnog tokena ili s tuđim
+Dok program čeka preglednik, **Enter** prekida čekanje i vraća u meni. Dok simulacija radi, novi upload se odbija (409). Upload bez ispravnog tokena ili s tuđim
 `Host` zaglavljem server odbija, a ime fajla iz preglednika se čisti (nema izlaska iz foldera `tereni/`).
 
 Isto vrijedi za komandnu liniju: uz sliku mora postojati `<ime>.terrain.json` (`--terrain-json FAJL` navodi drugi
@@ -206,7 +211,7 @@ Kiša: 100 L/m2 za 5 h (20 mm/h), oblak: elipsa x 120.4 .. 391.7, y 98.2 .. 402.
 ... SAŽETAK SIMULACIJE ...
 Oblak (gdje pada kiša): elipsa x 120.4 .. 391.7, y 98.2 .. 402.9 (ćelije), 64903 ćelija = 24.8 % mape
 
-Pokrećem simulaciju (napredak se osvježava svakih nekoliko sekundi; prekid: Ctrl+C)...
+Pokrećem simulaciju (napredak se prati u pregledniku; prekid: Ctrl+C)...
 
 Napredak:   5.0% | t = 0.25 / 5.00 h (kiša)    | koraka 342 | dt 2.227 s | proteklo 1.4 s | preostalo ~27.3 s
 ...

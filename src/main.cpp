@@ -38,6 +38,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifdef _OPENMP
@@ -279,39 +280,23 @@ namespace
         return pathToUtf8(png);
     }
 
-    // Pokreće lokalni server, otvara birač u pregledniku i čeka da stranica pošalje teren.
-    // Vraća putanju spremljenog PNG-a; nullopt ako server nije pokrenut ili je korisnik pritisnuo Enter (odustao).
-    std::optional<std::string> receiveFromBrowser(Prompter& ask, std::ostream& out, const fs::path& html, bool& eof)
+    // Čeka da stranica birača (server već radi u pozadinskoj dretvi) pošalje teren, oblak i padavine.
+    // Vraća putanju spremljenog PNG-a; nullopt ako je korisnik pritisnuo Enter (povratak u meni).
+    std::optional<std::string> receiveFromBrowser(Prompter& ask, std::ostream& out, TerrainReceiver& server, bool& eof)
     {
-        TerrainReceiver server;
-        if (const std::string error = server.start(html); !error.empty())
+        out << "Čekam teren iz preglednika... (Enter = povratak u meni)\n" << std::flush;
+        while (!server.complete())
         {
-            out << "\n  ! Lokalni server za birač terena nije pokrenut (" << error << ").\n";
-            return std::nullopt;
-        }
-        const bool pageOpened = openUrl(server.url());
-        out << "\n" << (pageOpened ? "Otvaram birač terena u pregledniku:" : "  ! Preglednik se nije otvorio automatski. Otvorite ovu adresu:")
-            << "\n  " << server.url() << "\n\n"
-            << "Odaberite područje i kliknite „Generiši teren“, pa na pregledu terena nacrtajte oblak, upišite\n"
-            << "padavine i kliknite „Pokreni simulaciju“ – sve stiže u program automatski.\n"
-            << "Čekam teren iz preglednika... (Enter = odustani)\n"
-            << std::flush;
-        while (true)
-        {
-            server.poll(200);
-            if (server.complete())
-                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
             if (consoleInputAvailable())
             {
                 if (!ask.readLine(""))
                     eof = true;
-                else
-                    out << "Odabir terena je otkazan.\n";
                 return std::nullopt;
             }
         }
         const ReceivedTerrain received = server.take();
-        // Odgovori stranici su već poslani; server se gasi kad `server` izađe iz opsega.
+        // Odgovori stranici su već poslani; server ostaje upaljen (stranica preko njega prati napredak).
         try
         {
             const std::string png = saveReceivedTerrain(received);
@@ -441,6 +426,64 @@ namespace
         };
     }
 
+    // ------------------------------------------------------------------ napredak u pregledniku
+    // Stranica birača čita GET /progress (vidi LocalTerrainServer.hpp) i prikazuje traku napretka.
+    std::string jsonString(const std::string& v)
+    {
+        std::string o = "\"";
+        for (const char c : v)
+        {
+            if (c == '"' || c == '\\')
+                o += '\\', o += c;
+            else if (static_cast<unsigned char>(c) < 0x20)
+                o += ' ';
+            else
+                o += c;
+        }
+        return o + "\"";
+    }
+
+    std::string jsonNumber(double v)
+    {
+        if (!std::isfinite(v))
+            return "null";
+        std::ostringstream os;
+        os.imbue(std::locale::classic());
+        os << std::setprecision(10) << v;
+        return os.str();
+    }
+
+    // Poruka stranici (state = radi / izvoz / gotovo / greska) bez brojeva napretka.
+    std::string browserState(const std::string& state, const std::string& terrain, const std::string& message)
+    {
+        return "{\"state\":" + jsonString(state) + ",\"terrain\":" + jsonString(terrain) + ",\"message\":" + jsonString(message) + "}";
+    }
+
+    std::string browserProgressJson(const SimulationProgress& p, const std::string& terrain, int threads)
+    {
+        const double fraction = p.fraction();
+        const double eta = fraction > 0.0 ? p.wallSeconds * (1.0 - fraction) / fraction : -1.0;
+        std::ostringstream o;
+        o << "{\"state\":\"radi\",\"terrain\":" << jsonString(terrain) << ",\"fraction\":" << jsonNumber(fraction)
+          << ",\"simulatedSeconds\":" << jsonNumber(p.simulatedSeconds) << ",\"totalSeconds\":" << jsonNumber(p.totalSeconds)
+          << ",\"step\":" << p.step << ",\"dt\":" << jsonNumber(p.lastTimeStep) << ",\"elapsed\":" << jsonNumber(p.wallSeconds)
+          << ",\"eta\":" << jsonNumber(eta) << ",\"raining\":" << (p.raining ? "true" : "false") << ",\"threads\":" << threads << "}";
+        return o.str();
+    }
+
+    std::string browserDoneJson(const ErosionSimulation& sim, const std::string& terrain, const std::string& outputDir)
+    {
+        const SimulationStatistics& st = sim.statistics();
+        std::ostringstream o;
+        o << "{\"state\":\"gotovo\",\"terrain\":" << jsonString(terrain) << ",\"fraction\":1"
+          << ",\"aborted\":" << (st.aborted ? "true" : "false") << ",\"steps\":" << st.steps
+          << ",\"simulatedSeconds\":" << jsonNumber(st.simulatedSeconds) << ",\"wallSeconds\":" << jsonNumber(st.wallSeconds)
+          << ",\"erodedVolume\":" << jsonNumber(st.netLoweredVolume) << ",\"depositedVolume\":" << jsonNumber(st.netRaisedVolume)
+          << ",\"maxLowering\":" << jsonNumber(st.maxLowering) << ",\"maxRaise\":" << jsonNumber(st.maxRaise)
+          << ",\"outputDir\":" << jsonString(pathToUtf8(fs::absolute(pathFromUtf8(outputDir)))) << "}";
+        return o.str();
+    }
+
     void printResults(std::ostream& out, const Job& job, const ErosionSimulation& sim, const ExportResult& ex)
     {
         const SimulationStatistics& st = sim.statistics();
@@ -525,23 +568,46 @@ namespace
     }
 
     // Učitavanje + simulacija + izvoz + prikaz. Vraća izlazni kod (0 = uspjeh).
-    int runJob(Job job, const Heightmap& map, const RasterInfo& info, std::ostream& out)
+    // browser != nullptr: napredak se šalje i stranici birača (traka napretka u pregledniku).
+    int runJob(Job job, const Heightmap& map, const RasterInfo& info, std::ostream& out, TerrainReceiver* browser = nullptr)
     {
         if (job.outputDirectory.empty())
             job.outputDirectory = defaultOutputDirectory(job.inputPath);
+        const std::string terrainName = baseNameOf(job.inputPath);
 
-        out << "\nPokrećem simulaciju (napredak se osvježava svakih nekoliko sekundi; prekid: Ctrl+C)...\n\n";
+        out << "\nPokrećem simulaciju (" << (browser ? "napredak se prati u pregledniku" : "napredak se osvježava svakih nekoliko sekundi")
+            << "; prekid: Ctrl+C)...\n\n";
         std::optional<ErosionSimulation> sim;
         try
         {
             sim.emplace(map, job.config);
-            sim->run(consoleProgress(out), 20, 3.0);
+            ProgressCallback progress = consoleProgress(out);
+            if (browser)
+            {
+#ifdef _OPENMP
+                const int threads = omp_get_max_threads();
+#else
+                const int threads = 1;
+#endif
+                progress = [console = std::move(progress), browser, terrainName, threads](const SimulationProgress& p) {
+                    browser->setProgress(browserProgressJson(p, terrainName, threads));
+                    if (p.milestone) // u konzoli ostaju samo trajni redovi (svakih 5 %), detalji su u pregledniku
+                        console(p);
+                };
+                browser->setProgress(browserState("radi", terrainName, "Pripremam simulaciju..."));
+            }
+            // U pregledniku se napredak osvježava svakih pola sekunde, u konzoli je dovoljno svake 3 s.
+            sim->run(progress, 20, browser ? 0.5 : 3.0);
         }
         catch (const std::exception& e)
         {
             out << "\nGREŠKA: simulacija nije uspjela: " << e.what() << "\n";
+            if (browser)
+                browser->setProgress(browserState("greska", terrainName, std::string("simulacija nije uspjela: ") + e.what()));
             return 3;
         }
+        if (browser)
+            browser->setProgress(browserState("izvoz", terrainName, "Upisujem rezultate..."));
         out << (sim->statistics().aborted ? "\nSimulacija je prekinuta!\n" : "\nSimulacija je završena!\n");
 
         RunDescription run;
@@ -560,10 +626,14 @@ namespace
             out << "Upisujem rezultate...\n";
             const ExportResult ex = exportResults(options, run, *sim);
             printResults(out, job, *sim, ex);
+            if (browser)
+                browser->setProgress(browserDoneJson(*sim, terrainName, job.outputDirectory));
         }
         catch (const std::exception& e)
         {
             out << "\nGREŠKA: izvoz rezultata nije uspio: " << e.what() << "\n";
+            if (browser)
+                browser->setProgress(browserState("greska", terrainName, std::string("izvoz rezultata nije uspio: ") + e.what()));
             return 4;
         }
         if (job.render)
@@ -574,10 +644,24 @@ namespace
     // ------------------------------------------------------------------ interaktivni način
     // Teren primljen iz birača: učita sliku, njene metapodatke (skala terena) i padavine s oblakom (sve uneseno u
     // pregledniku), pa pokrene simulaciju. Vraća false ako je korisnik zatvorio ulaz (EOF).
-    bool interactiveSession(std::ostream& out, const std::string& terrainPath)
+    bool interactiveSession(std::ostream& out, const std::string& terrainPath, TerrainReceiver* browser)
     {
         Job job;
         job.inputPath = terrainPath;
+        // Ako se teren ne može pripremiti (svaki rani `return` ispod), stranica to dobija kao grešku.
+        struct BrowserFailure
+        {
+            TerrainReceiver* browser;
+            std::string terrain;
+            bool started = false;
+            ~BrowserFailure()
+            {
+                if (browser && !started)
+                    browser->setProgress(browserState("greska", terrain, "teren ili padavine nisu upotrebljivi – detalji su u konzoli"));
+            }
+        } failure{browser, baseNameOf(terrainPath)};
+        if (browser)
+            browser->setProgress(browserState("radi", failure.terrain, "Učitavam teren..."));
         out << "\nUčitavam teren...\n";
         LoadedRaster raster;
         try
@@ -637,7 +721,8 @@ namespace
 
         const Heightmap map = makeHeightmap(raster.normalized, job.scale, false, baseNameOf(job.inputPath));
         printSummary(out, job, info);
-        runJob(job, map, info, out); // pokrenuto dugmetom „Pokreni simulaciju“ u pregledniku
+        failure.started = true;
+        runJob(job, map, info, out, browser); // pokrenuto dugmetom „Pokreni simulaciju“ u pregledniku
 
         return true;
     }
@@ -646,6 +731,9 @@ namespace
     {
         Prompter ask(std::cin, std::cout);
         printBanner(std::cout);
+        // Lokalni server za birač radi u pozadinskoj dretvi dok je program otvoren: stranica preko njega šalje
+        // teren i prati napredak simulacije, i dok glavna dretva računa.
+        TerrainReceiver server;
         while (true)
         {
             std::cout << "\n[1] Odaberi teren na karti (otvara preglednik)\n[2] Izlaz\n\n";
@@ -662,12 +750,36 @@ namespace
                                  "    Pokrenite program iz foldera projekta.\n";
                     continue;
                 }
-                bool eof = false;
-                const auto received = receiveFromBrowser(ask, std::cout, *html, eof);
-                if (eof)
-                    return 0;
-                if (received && !interactiveSession(std::cout, *received))
-                    return 0;
+                if (!server.running())
+                {
+                    if (const std::string error = server.start(*html); !error.empty())
+                    {
+                        std::cout << "\n  ! Lokalni server za birač terena nije pokrenut (" << error << ").\n";
+                        continue;
+                    }
+                    server.startBackground();
+                }
+                const bool pageOpened = openUrl(server.url());
+                std::cout << "\n" << (pageOpened ? "Otvaram birač terena u pregledniku:" : "  ! Preglednik se nije otvorio automatski. Otvorite ovu adresu:")
+                          << "\n  " << server.url() << "\n\n"
+                          << "Odaberite područje i kliknite „Generiši teren“, pa na pregledu terena nacrtajte oblak, upišite\n"
+                          << "padavine i kliknite „Pokreni simulaciju“ – sve stiže u program automatski, a napredak\n"
+                          << "simulacije se prikazuje na istoj stranici.\n";
+                while (true) // nakon simulacije u istoj kartici može se odmah odabrati sljedeći teren
+                {
+                    bool eof = false;
+                    const auto received = receiveFromBrowser(ask, std::cout, server, eof);
+                    if (eof)
+                        return 0;
+                    if (!received)
+                        break;
+                    server.setBusy(true);
+                    const bool more = interactiveSession(std::cout, *received, &server);
+                    server.setBusy(false);
+                    if (!more)
+                        return 0;
+                    std::cout << "\nU pregledniku možete odabrati sljedeći teren (ili pritisnite Enter za povratak u meni).\n";
+                }
             }
             else if (c == "2" || c == "q" || c == "exit" || c == "izlaz")
             {

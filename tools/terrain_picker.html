@@ -42,6 +42,14 @@
   .linked { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ink); border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent); }
   .sent { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ink); font-size: 14px; }
   .err { color: var(--err); }
+  .bar { height: 16px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin: 6px 0; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .4s ease; }
+  .bar.done > div { background: var(--ok); }
+  .bar.fail > div { background: var(--err); }
+  #simPct { font-size: 22px; font-weight: 600; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+  #simInfo td { font-variant-numeric: tabular-nums; }
+  #simInfo td:last-child { overflow-wrap: anywhere; }
+  #simInfo code { word-break: break-all; }
   .ok { color: var(--ok); }
   progress { width: 100%; height: 10px; }
   canvas#preview { width: 100%; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 6px; background: #000; display: block; }
@@ -62,7 +70,8 @@
   i upišete padavine. Program <code>prs_erosion</code> sve to učita – u konzoli se ništa ne unosi.</p>
 
   <div id="linked" class="note linked" hidden><b>Povezano s programom.</b> Nakon „Generiši teren“ nacrtajte oblak i upišite
-  padavine, pa kliknite „Pokreni simulaciju“ – teren, metapodaci i padavine se šalju u <code>prs_erosion</code>, ništa ne treba preuzimati.</div>
+  padavine, pa kliknite „Pokreni simulaciju“ – teren, metapodaci i padavine se šalju u <code>prs_erosion</code>, ništa ne treba preuzimati.
+  Napredak simulacije se prikazuje na ovoj stranici.</div>
 
   <h2>1. Područje</h2>
   <div class="row"><input id="q" type="text" placeholder="Pretraga mjesta (npr. Bjelašnica)"><button id="go">Traži</button></div>
@@ -110,6 +119,14 @@
     <p id="rainErr" class="err"></p>
     <div class="row" id="sendRow" hidden><button class="primary" id="send">Pokreni simulaciju</button></div>
     <div id="sentNote" class="note sent" hidden></div>
+  </div>
+
+  <div id="simSec" hidden>
+    <h2>5. Napredak simulacije</h2>
+    <div id="simPct">0 %</div>
+    <div class="bar" id="simBarBox"><div id="simBar"></div></div>
+    <p id="simMsg" class="muted"></p>
+    <table id="simInfo"></table>
   </div>
 
   <div class="row" id="dl" hidden>
@@ -404,15 +421,106 @@ window.TerrainPicker = TerrainPicker;
         if (!r.ok) throw new Error(msg);
       }
       note.className = "note sent";
-      note.innerHTML = "<b>✓ Simulacija je pokrenuta.</b> Teren, oblak i padavine su poslani programu – napredak pratite u konzoli, a rezultat se otvara u rendereru. Ovu karticu možete zatvoriti.";
+      note.innerHTML = "<b>✓ Teren, oblak i padavine su poslani programu.</b> Napredak simulacije pratite ispod; rezultat se na kraju otvara u rendereru.";
+      startProgress();
     } catch (e) {
       note.className = "note warn";
-      note.textContent = "Slanje nije uspjelo (" + e.message + "). Program možda više ne čeka podatke – zatvoren je ili je već primio teren. " +
-        "Preuzmite fajlove ispod ili u programu ponovo odaberite opciju 1.";
+      note.textContent = "Slanje nije uspjelo (" + e.message + "). Program je možda zatvoren, vraćen u meni ili još računa prethodnu simulaciju. " +
+        "Sačekajte kraj simulacije, u programu odaberite opciju 1 ili preuzmite fajlove ispod.";
       $("sendRow").hidden = false;
     }
   }
   $("send").onclick = () => last && sendToProgram();
+
+  // ---- Napredak simulacije: program ga objavljuje na GET /progress, stranica ga čita svakih ~0,7 s.
+  let progressTimer = null, progressFailures = 0;
+  const duration = (s) => {
+    if (s == null || !isFinite(s) || s < 0) return "–";
+    s = Math.round(s);
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
+    return h ? `${h} h ${m} min` : m ? `${m} min ${sec} s` : `${sec} s`;
+  };
+  const hours = (s) => fmt(s / 3600, 2) + " h";
+  function setRows(rows) {
+    $("simInfo").innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+  }
+  function showProgress(p) {
+    $("simSec").hidden = false;
+    const box = $("simBarBox"), pct = Math.max(0, Math.min(1, p.fraction ?? 0)) * 100;
+    box.classList.toggle("done", p.state === "gotovo");
+    box.classList.toggle("fail", p.state === "greska");
+    if (p.state === "radi" && p.fraction != null) {
+      $("simBar").style.width = pct + "%";
+      $("simPct").textContent = fmt(pct, 1) + " %";
+      $("simMsg").textContent = (p.raining ? "Pada kiša" : "Oticanje (kiša je prestala)") + (p.terrain ? " · " + p.terrain : "");
+      setRows([
+        ["Simulirano vrijeme", `${hours(p.simulatedSeconds)} od ${hours(p.totalSeconds)}`],
+        ["Vremenskih koraka", p.step.toLocaleString("bs") + ` (posljednji Δt ${fmt(p.dt, 3)} s)`],
+        ["Proteklo", duration(p.elapsed)],
+        ["Preostalo (procjena)", "~" + duration(p.eta)],
+        ["Niti (OpenMP)", String(p.threads)],
+      ]);
+    } else if (p.state === "gotovo") {
+      $("simBar").style.width = "100%";
+      $("simPct").textContent = p.aborted ? "Prekinuto" : "Gotovo ✓";
+      $("simMsg").textContent = (p.terrain || "") + " – rezultat se otvara u rendereru (prozor programa).";
+      setRows([
+        ["Simulirano vrijeme", hours(p.simulatedSeconds)],
+        ["Trajanje računanja", duration(p.wallSeconds) + ` (${p.steps.toLocaleString("bs")} koraka)`],
+        ["Erodirano (sniženje)", fmt(p.erodedVolume, 0) + " m³, najviše " + fmt(p.maxLowering, 3) + " m"],
+        ["Istaloženo (povišenje)", fmt(p.depositedVolume, 0) + " m³, najviše " + fmt(p.maxRaise, 3) + " m"],
+        ["Rezultati", `<code>${String(p.outputDir).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c])}</code>`],
+      ]);
+    } else {
+      // primljeno / radi (priprema) / izvoz / greska / ceka – samo poruka
+      if (p.state === "greska") { $("simPct").textContent = "Greška"; $("simBar").style.width = "100%"; }
+      else if (p.state === "izvoz") { $("simPct").textContent = "100 %"; $("simBar").style.width = "100%"; }
+      else if (p.state !== "ceka") { $("simPct").textContent = "0 %"; $("simBar").style.width = "0%"; }
+      $("simMsg").textContent = p.message || "";
+      if (p.state !== "izvoz") setRows([]);
+    }
+  }
+  async function pollProgress() {
+    try {
+      const r = await fetch("/progress?token=" + encodeURIComponent(PROGRAM_TOKEN), { cache: "no-store" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const p = await r.json();
+      progressFailures = 0;
+      showProgress(p);
+      if (p.state === "gotovo" || p.state === "greska") {
+        stopProgress();
+        if (last) $("sendRow").hidden = false; // isti ili novi teren se može poslati ponovo
+      }
+    } catch (e) {
+      if (++progressFailures >= 5) {
+        stopProgress();
+        $("simMsg").textContent = "Program ne odgovara (zatvoren?). Napredak se više ne osvježava.";
+      }
+    }
+  }
+  function startProgress() {
+    stopProgress();
+    progressFailures = 0;
+    $("simSec").hidden = false;
+    $("simBarBox").classList.remove("done", "fail");
+    $("simBar").style.width = "0%";
+    $("simPct").textContent = "0 %";
+    $("simMsg").textContent = "Čekam da program pokrene simulaciju…";
+    setRows([]);
+    progressTimer = setInterval(pollProgress, 700);
+    pollProgress();
+  }
+  function stopProgress() {
+    if (progressTimer) clearInterval(progressTimer);
+    progressTimer = null;
+  }
+  // Ako se stranica ponovo učita dok simulacija radi, nastavi prikaz napretka.
+  if (PROGRAM_TOKEN) {
+    fetch("/progress?token=" + encodeURIComponent(PROGRAM_TOKEN), { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((p) => { if (p && ["primljeno", "radi", "izvoz"].includes(p.state)) startProgress(); })
+      .catch(() => {});
+  }
 
   const map = L.map("map", { zoomControl: true }).setView([43.72, 18.27], 10);
   // Napomena: tile.openstreetmap.org odbija zahtjeve bez Referera, a stranica otvorena kao lokalni fajl (file://)

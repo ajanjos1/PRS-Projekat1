@@ -277,15 +277,59 @@ namespace prs
         _port = ntohs(addr.sin_port);
         _token = randomToken();
         _html = htmlFile;
+        std::lock_guard lock(_mutex);
         _name.clear();
         _png.clear();
         _json.clear();
         _rain.clear();
+        _progress = "{\"state\":\"ceka\"}";
+        _busy = false;
         return {};
+    }
+
+    void TerrainReceiver::startBackground()
+    {
+        if (_listen < 0 || _pump.joinable())
+            return;
+        _pumpStop = false;
+        _pump = std::thread([this] {
+            while (!_pumpStop)
+                poll(100);
+        });
+    }
+
+    bool TerrainReceiver::complete() const
+    {
+        std::lock_guard lock(_mutex);
+        return completeLocked();
+    }
+
+    void TerrainReceiver::setProgress(std::string json)
+    {
+        std::lock_guard lock(_mutex);
+        _progress = std::move(json);
+    }
+
+    void TerrainReceiver::setBusy(bool busy)
+    {
+        std::lock_guard lock(_mutex);
+        _busy = busy;
+    }
+
+    std::string TerrainReceiver::lastMessage() const
+    {
+        std::lock_guard lock(_mutex);
+        return _lastMessage;
     }
 
     void TerrainReceiver::stop()
     {
+        if (_pump.joinable())
+        {
+            _pumpStop = true;
+            _pump.join();
+        }
+        _pumpStop = false;
         if (_listen >= 0)
             closeSocket(toSocket(_listen));
         _listen = -1;
@@ -298,6 +342,7 @@ namespace prs
 
     ReceivedTerrain TerrainReceiver::take()
     {
+        std::lock_guard lock(_mutex);
         ReceivedTerrain r{_name.empty() ? std::string("teren") : _name, std::move(_png), std::move(_json), std::move(_rain)};
         _png.clear();
         _json.clear();
@@ -331,7 +376,9 @@ namespace prs
 
         Request r;
         std::string error;
-        if (!readRequest(c, r, error))
+        const bool requestRead = readRequest(c, r, error);
+        std::lock_guard lock(_mutex); // tijelo je pročitano; ostatak (provjere i odgovor) je kratak
+        if (!requestRead)
         {
             _lastMessage = "odbijen zahtjev: " + error;
             respondJson(c, 400, "Bad Request", false, error);
@@ -360,7 +407,14 @@ namespace prs
         }
         else if (r.method == "GET" && r.path == "/status")
         {
-            respondJson(c, 200, "OK", true, complete() ? "primljeno" : "čekam");
+            respondJson(c, 200, "OK", true, completeLocked() ? "primljeno" : (_busy ? "simulacija u toku" : "čekam"));
+        }
+        else if (r.method == "GET" && r.path == "/progress")
+        {
+            if (queryParam(r.query, "token") != _token)
+                respondJson(c, 403, "Forbidden", false, "pogrešan token – otvorite stranicu ponovo iz programa");
+            else
+                respond(c, 200, "OK", "application/json; charset=utf-8", _progress);
         }
         else if (r.method == "POST" && (r.path == "/upload/png" || r.path == "/upload/json" || r.path == "/upload/rain"))
         {
@@ -368,6 +422,11 @@ namespace prs
             {
                 _lastMessage = "odbijen upload: pogrešan token";
                 respondJson(c, 403, "Forbidden", false, "pogrešan token – otvorite stranicu ponovo iz programa");
+            }
+            else if (_busy)
+            {
+                _lastMessage = "odbijen upload: simulacija je u toku";
+                respondJson(c, 409, "Conflict", false, "simulacija je u toku – sačekajte da završi");
             }
             else if (r.path == "/upload/png")
             {
@@ -415,6 +474,9 @@ namespace prs
         }
         else
             respondJson(c, 404, "Not Found", false, "nepoznata putanja");
+        // Sva tri dijela su stigla: stranica od sada prati napredak (a ne stanje prethodne simulacije).
+        if (r.method == "POST" && completeLocked())
+            _progress = "{\"state\":\"primljeno\",\"message\":\"Teren je primljen, pokrećem simulaciju...\"}";
         closeSocket(c);
         return true;
     }
