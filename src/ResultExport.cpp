@@ -300,6 +300,10 @@ namespace prs
               << sci(c.rainfall.intensityMetersPerSecond()) << " m/s (uniform in time, uniform under the cloud)\n"
               << "Rain area (cloud):    " << c.rainArea.describe() << ", "
               << c.rainArea.coveredCells(run.raster.width, run.raster.height) << " cells\n"
+              << "Erosion brush mask:   "
+              << (c.erosionMask.empty() ? std::string("none (erosion everywhere)")
+                                        : std::to_string(c.erosionMaskCells()) + " cells (terrain may be lowered only there)")
+              << "\n"
               << "Runoff after rain:    " << duration(c.runoffSeconds()) << " (no rainfall)\n"
               << "Total simulated time: " << duration(c.totalSeconds()) << "\n\n";
 
@@ -417,6 +421,7 @@ namespace prs
                 .num("cloudX1", c.rainArea.x1)
                 .num("cloudY1", c.rainArea.y1)
                 .integer("cloudCells", static_cast<std::int64_t>(c.rainArea.coveredCells(run.raster.width, run.raster.height)))
+                .integer("erosionMaskCells", static_cast<std::int64_t>(c.erosionMaskCells()))
                 .num("runoffHours", c.runoffHours)
                 .num("totalSimulatedSeconds", c.totalSeconds());
             flow.num("gravity", c.flow.gravity)

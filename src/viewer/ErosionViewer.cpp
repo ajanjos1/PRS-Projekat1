@@ -22,6 +22,7 @@
 #include "terrain/TerrainData.h"
 #include "terrain/TerrainGenerator.h"
 #include "terrain/TerrainMeshBuilder.h"
+#include "terrain/TerrainRaycast.h"
 #include "ui/UITheme.h"
 
 #include <imgui.h>
@@ -188,6 +189,16 @@ namespace prs::viewer
                 ApplyUniforms();
             }
 
+            bool RaycastSurface(const glm::vec3& origin, const glm::vec3& dir, glm::vec3& outHit) const override
+            {
+                return TerrainRaycast::Raycast(shownHeightfield(), origin, dir, outHit);
+            }
+
+            bool SampleSurfaceHeight(float x, float z, float& outY) const override
+            {
+                return TerrainRaycast::SampleHeight(shownHeightfield(), x, z, outY);
+            }
+
             bool HasTerrainTab() const override { return true; }
             bool OpenTerrainTabByDefault() const override { return true; }
 
@@ -217,6 +228,18 @@ namespace prs::viewer
                     ImGui::Spacing();
                 }
 
+                if (SectionHeader("Kamera"))
+                {
+                    DrawStreetViewControls(_playerPos);
+                    ImGui::SetNextItemWidth(-90);
+                    if (ImGui::SliderFloat("Visina ociju", &_eyeHeightMeters, 0.5f, 50.0f, "%.1f m", ImGuiSliderFlags_Logarithmic))
+                        UpdateWalkingScale();
+                    ImGui::PushStyleColor(ImGuiCol_Text, Pal::TextDim);
+                    ImGui::TextWrapped("Srednji klik (tockic) + povlacenje: okretanje oko tacke pod kursorom.");
+                    ImGui::PopStyleColor();
+                    ImGui::Spacing();
+                }
+
                 if (SectionHeader("Prikaz"))
                 {
                     static const char* kModes[] = {"Teren", "Teren + erozija", "Samo erozija / talozenje", "Visina",
@@ -243,7 +266,7 @@ namespace prs::viewer
                     ImGui::DragFloat("Magla", &_fogDensity, 0.0001f, 0.0f, 0.02f, "%.4f");
                     ImGui::Spacing();
                     ImGui::PushStyleColor(ImGuiCol_Text, Pal::TextDim);
-                    ImGui::TextWrapped("Kamera: WASD + mis (TAB oslobadja mis), X sakriva panel. Zatvorite prozor za povratak u program.");
+                    ImGui::TextWrapped("Kamera: WASD + mis (TAB oslobadja mis), srednji klik okrece oko tacke pod kursorom, X sakriva panel. Zatvorite prozor za povratak u program.");
                     ImGui::PopStyleColor();
                 }
             }
@@ -275,9 +298,9 @@ namespace prs::viewer
                 desc.elevationDelta = _delta.data();
 
                 desc.elevation = _view.erodedMeters.data();
-                const TerrainHeightfield eroded = TerrainGenerator::BuildHeightfieldFromElevation(desc, classification);
+                TerrainHeightfield eroded = TerrainGenerator::BuildHeightfieldFromElevation(desc, classification);
                 desc.elevation = _view.originalMeters.data();
-                const TerrainHeightfield original = TerrainGenerator::BuildHeightfieldFromElevation(desc, classification);
+                TerrainHeightfield original = TerrainGenerator::BuildHeightfieldFromElevation(desc, classification);
                 if (!eroded.IsValid() || !original.IsValid())
                     return false;
 
@@ -290,6 +313,10 @@ namespace prs::viewer
                 }
                 _erodedMesh = std::move(erodedMesh);
                 _originalMesh = std::move(originalMesh);
+                _erodedField = std::move(eroded);
+                _originalField = std::move(original);
+                _unitsPerMeter = unitsPerMeter;
+                UpdateWalkingScale();
 
                 if (!_terrainAdded)
                 {
@@ -303,6 +330,16 @@ namespace prs::viewer
                 }
                 GetObject(_terrainIndex).mesh = _showOriginal ? _originalMesh.get() : _erodedMesh.get();
                 return true;
+            }
+
+            const TerrainHeightfield& shownHeightfield() const { return _showOriginal ? _originalField : _erodedField; }
+
+            // Street View: visina očiju i brzina hoda u jedinicama svijeta (vertikala je uvećana kao i teren).
+            void UpdateWalkingScale()
+            {
+                SetFirstPersonEyeHeight(_eyeHeightMeters * _unitsPerMeter * _verticalExaggeration);
+                // ~ brzina automobila (20 m/s), Shift ubrzava 3×; teren od nekoliko km se pređe za par minuta
+                m_cameraFirstPersonSpeed = std::max(20.0f * _unitsPerMeter, 0.002f * std::max(_worldWidth, _worldDepth));
             }
 
             void ApplyUniforms() const
@@ -332,6 +369,10 @@ namespace prs::viewer
             std::unique_ptr<MaterialInstance> _materialInstance;
             std::unique_ptr<MeshBuffer> _erodedMesh;
             std::unique_ptr<MeshBuffer> _originalMesh;
+            TerrainHeightfield _erodedField;   // za odabir tačke mišem i hod po terenu (Street View)
+            TerrainHeightfield _originalField;
+            float _unitsPerMeter = 1.0f;
+            float _eyeHeightMeters = 2.0f;
             std::size_t _terrainIndex = 0;
             bool _terrainAdded = false;
 

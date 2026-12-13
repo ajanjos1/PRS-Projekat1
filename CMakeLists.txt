@@ -158,7 +158,8 @@ endif()
 option(PRS_WITH_RENDERER "Prikaz erodiranog terena kroz OpenGL renderer" ON)
 set(PRS_RENDERER_SOURCE_DIR "" CACHE PATH "Lokalni klon renderera (prazno = preuzmi sa GitHuba)")
 set(PRS_RENDERER_GIT_REPOSITORY "https://github.com/bazman11/opengl-forward-renderer-erosion.git" CACHE STRING "Git repozitorij renderera")
-set(PRS_RENDERER_GIT_TAG "main" CACHE STRING "Grana, tag ili commit renderera")
+# Grana renderera s okretanjem kamere oko kursora i Street View figurom; nakon spajanja tog PR-a vratiti na "main".
+set(PRS_RENDERER_GIT_TAG "claude/project-thread-54tuev" CACHE STRING "Grana, tag ili commit renderera")
 
 if(PRS_WITH_RENDERER)
   if(CMAKE_VERSION VERSION_LESS 3.26)
@@ -215,6 +216,7 @@ if(PRS_BUILD_TESTS)
     tests/LocalSteppingTests.cpp
     tests/TerrainMetadataTests.cpp
     tests/TerrainReceiverTests.cpp
+    tests/ErosionMaskTests.cpp
   )
   target_link_libraries(prs_erosion_tests PRIVATE prs_erosion_core)
   # Radni folder = korijen projekta, da testovi nađu assets/heightmaps (primjeri height mapa).

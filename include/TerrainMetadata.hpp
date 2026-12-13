@@ -12,7 +12,9 @@
 
 #include <filesystem>
 #include <optional>
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace prs
 {
@@ -56,7 +58,10 @@ namespace prs
     // Birač terena, nakon što korisnik na pregledu terena nacrta oblak i upiše padavine, pravi i <ime>.kisa.json:
     //   rainMillimeters, rainHours, runoffHours, boundary ("closed"/"open"),
     //   cloudShape ("everywhere"/"rectangle"/"ellipse"), cloudX0, cloudY0, cloudX1, cloudY1 (u pikselima slike),
-    //   width, height (dimenzije slike za koje su koordinate zadane).
+    //   width, height (dimenzije slike za koje su koordinate zadane),
+    //   erosionMaskRle (opciono): četkica erozije – dio terena obojen mišem na kojem se računa erozija.
+    //     Dužine nizova (run-length) razdvojene razmakom, red po red (red 0 = vrh slike), naizmjenično
+    //     neobojeno / obojeno, počinje neobojenim (može biti 0). Zbir = width · height. Bez ključa = erozija svuda.
     // Tako se ništa od toga ne unosi u konzoli.
     struct RainSettings
     {
@@ -66,7 +71,13 @@ namespace prs
         RainArea area;
         int width = 0; // 0 = nepoznato
         int height = 0;
+        std::vector<std::uint8_t> erosionMask; // width · height (1 = smije se erodirati); prazno = svuda
     };
+
+    // Dekodira erosionMaskRle (vidi gore). Baca std::runtime_error ako zbir nizova nije width · height.
+    std::vector<std::uint8_t> decodeMaskRle(const std::string& rle, int width, int height);
+    // Kodira masku u isti format (za testove i izvoz).
+    std::string encodeMaskRle(const std::vector<std::uint8_t>& mask);
 
     // Baca std::runtime_error s razlogom (nedostaje količina kiše, nepoznat oblik oblaka, neispravan broj...).
     RainSettings parseRainSettings(const std::string& jsonText);

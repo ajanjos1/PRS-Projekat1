@@ -58,6 +58,16 @@ namespace prs
             err << "Ks i Kd ne mogu biti negativni. ";
         if (!finite(erosion.erodibleDepthMeters))
             err << "Debljina erodibilnog sloja mora biti konačan broj. ";
+        if (!erosionMask.empty() && erosionMaskCells() == 0)
+            err << "Četkica erozije ne pokriva nijednu ćeliju. ";
         return err.str();
+    }
+
+    std::size_t SimulationConfig::erosionMaskCells() const
+    {
+        std::size_t n = 0;
+        for (const std::uint8_t m : erosionMask)
+            n += m ? 1u : 0u;
+        return n;
     }
 }

@@ -393,6 +393,13 @@ namespace
             << " ćelija = " << fixed(100.0 * static_cast<double>(c.rainArea.coveredCells(info.width, info.height)) /
                                       (static_cast<double>(info.width) * info.height), 1)
             << " % mape\n"
+            << "Četkica erozije: "
+            << (c.erosionMask.empty() ? std::string("nema (erozija na cijeloj mapi)")
+                                      : std::to_string(c.erosionMaskCells()) + " ćelija = " +
+                                            fixed(100.0 * static_cast<double>(c.erosionMaskCells()) /
+                                                      (static_cast<double>(info.width) * info.height), 1) +
+                                            " % mape (erozija samo tu)")
+            << "\n"
             << "Oticanje nakon kiše: " << num(c.runoffHours) << " h (bez padavina)\n"
             << "Simulirano vrijeme: " << num(c.totalSeconds()) << " s\n"
             << "Veličina mreže: " << info.width << " x " << info.height << " (ćelije od " << num(job.scale.cellSizeMeters)
@@ -711,6 +718,8 @@ namespace
         out << "Kiša: " << num(job.config.rainfall.totalMillimeters) << " L/m2 za " << num(job.config.rainfall.durationHours)
             << " h (" << num(job.config.rainfall.intensityMillimetersPerHour()) << " mm/h), oblak: " << job.config.rainArea.describe()
             << "\n";
+        if (!job.config.erosionMask.empty())
+            out << "Četkica erozije: " << job.config.erosionMaskCells() << " ćelija (erozija samo u obojenom dijelu)\n";
 
         const std::string problem = job.config.validate();
         if (!problem.empty())

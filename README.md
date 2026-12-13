@@ -124,6 +124,9 @@ na karti**:
 1. Program pokrene mali **lokalni server** (samo `127.0.0.1`, nije dostupan s mreže) i otvori birač u pregledniku na
    adresi `http://127.0.0.1:<port>/?token=<nasumični token>`. Na vrhu stranice piše „Povezano s programom“.
 2. Pronađi mjesto (pretraga ili pomjeranje karte) i **nacrtaj pravougaonik** ili uzmi „Koristi trenutni pogled“.
+   Umjesto stvarnog terena možeš odabrati **Proceduralni teren**: tip terena (planine, brda, visoravni s terasama,
+   vijugave doline, kupe i kotline, ravnica ili **mješavina bioma**), *sjeme bioma* (raspored područja) i *sjeme
+   detalja* (sitni reljef), veličinu ćelije i raspon visina. Isto sjeme uvijek daje isti teren; ne treba internet.
 3. Izaberi najveću dimenziju slike (zadano 512 px) i klikni **Generiši teren**. Stranica preuzme visinske pločice i
    napravi 16-bitni PNG i metapodatke, pa prikaže sjenčeni **pregled terena** (korak 4).
 4. **Oblak i padavine.** Na pregledu terena **povuci mišem** – nacrta se oblak (elipsa ili pravougaonik; „Cijela mapa“
@@ -131,6 +134,9 @@ na karti**:
    Ispod pregleda upiši ukupnu količinu kiše [L/m² = mm], trajanje [h], oticanje nakon kiše [h] i rubni uslov;
    stranica odmah pokaže površinu oblaka (km², % mape), intenzitet [mm/h] i ukupnu zapreminu vode [m³] i odbije
    neispravan unos (negativna kiša, trajanje 0, oblak izvan terena).
+   **Četkica erozije** (opciono): izaberi alat „Četkica erozije“ i oboji mišem dio terena (narandžasto; „Gumica“
+   briše). Erozija se tada računa **samo u obojenom dijelu** – izvan njega se teren ne snižava, dok voda teče i
+   sediment se taloži svuda. Bez obojenog dijela erozija je na cijeloj mapi.
 5. Klikni **Pokreni simulaciju**: stranica pošalje programu teren, metapodatke i padavine (`<ime>.kisa.json`).
    Program ih spremi u `tereni/` (`.png`, `.terrain.json`, `.kisa.json`), ispiše sažetak i **odmah pokrene
    simulaciju** – u konzoli se ništa ne unosi.
@@ -284,6 +290,9 @@ erodiranim terenom. Prozor se zatvara običnim zatvaranjem, nakon čega se progr
   (teren, teren + erozija, samo erozija/taloženje, visina, nagib, normale), prag pune boje, vertikalno uvećanje.
 - Boje: **crveno = erozija** (teren snižen), **plavo = taloženje** (teren podignut); razlika Δh = poslije − prije.
 - Kamera: WASD + miš, `TAB` oslobađa miš, `X` sakriva panel, `F11` cijeli ekran.
+- **Srednji klik (točkić) + povlačenje**: kamera se okreće oko tačke terena pod kursorom.
+- **Street View figura** (panel *Kamera*): prevuci žutu figuru na teren (ili klikni figuru pa tačku na terenu) – kamera
+  stane na to mjesto na visini očiju (zadano 2 m), WASD hoda po terenu, „Nazad u pogled iz zraka“ vraća prethodni pogled.
 - `--no-render` isključuje prozor (za skripte i testove); program izgrađen s `-DPRS_WITH_RENDERER=OFF` ga nema uopšte.
 - Zahtjevi: OpenGL 3.3+ (renderer pokušava 4.6 pa niže). Na računaru bez GPU-a/prikaza prozor se ne može otvoriti –
   program tada ispiše razlog, a rezultati su ipak u `output/`.
