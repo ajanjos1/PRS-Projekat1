@@ -558,6 +558,20 @@ namespace
         view.erodedMeters = toFloat(sim.state().terrain);
         view.waterMaxDepthMeters = toFloat(sim.state().maxWaterDepth);
         view.runtimeDirectory = rendererRuntimeDirectory();
+        // Opciona tekstura terena pored height mape: <ime>.tekstura.png / .jpg (npr. satelitski snimak istog područja).
+        for (const char* ext : {".tekstura.png", ".tekstura.jpg", ".tekstura.jpeg"})
+        {
+            std::filesystem::path candidate = pathFromUtf8(job.inputPath);
+            candidate.replace_extension();
+            candidate += ext;
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(candidate, ec))
+            {
+                view.texturePath = pathToUtf8(std::filesystem::absolute(candidate, ec));
+                out << "Tekstura terena: " << view.texturePath << "\n";
+                break;
+            }
+        }
         if (view.runtimeDirectory.empty())
         {
             out << "\n  ! Prikaz kroz renderer nije moguć: nije pronađen folder renderer/ (shaderi) pored programa.\n"

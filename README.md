@@ -293,6 +293,9 @@ erodiranim terenom. Prozor se zatvara običnim zatvaranjem, nakon čega se progr
 - **Srednji klik (točkić) + povlačenje**: kamera se okreće oko tačke terena pod kursorom.
 - **Street View figura** (panel *Kamera*): prevuci žutu figuru na teren (ili klikni figuru pa tačku na terenu) – kamera
   stane na to mjesto na visini očiju (zadano 2 m), WASD hoda po terenu, „Nazad u pogled iz zraka“ vraća prethodni pogled.
+- **Tekstura (opciono)** (panel *Tekstura*): PNG/JPG preko terena – cijela slika preko terena (npr. satelitski snimak
+  istog područja; red 0 slike = sjeverni rub) ili ponavljanje kao pločice zadane veličine u metrima, s jačinom miješanja.
+  Ako pored height mape postoji `<ime>.tekstura.png` (ili `.jpg`), učita se automatski.
 - `--no-render` isključuje prozor (za skripte i testove); program izgrađen s `-DPRS_WITH_RENDERER=OFF` ga nema uopšte.
 - Zahtjevi: OpenGL 3.3+ (renderer pokušava 4.6 pa niže). Na računaru bez GPU-a/prikaza prozor se ne može otvoriti –
   program tada ispiše razlog, a rezultati su ipak u `output/`.

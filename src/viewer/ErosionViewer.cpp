@@ -16,6 +16,7 @@
 #include "core/Material.h"
 #include "core/MeshBuffer.h"
 #include "core/ShaderProgram.h"
+#include "core/Texture2D.h"
 #include "scene/LightBuilder.h"
 #include "scene/RenderItem.h"
 #include "scene/Scene.h"
@@ -59,6 +60,13 @@ namespace prs::viewer
 
         const float kZoneRoughness[7] = {0.20f, 0.35f, 0.80f, 0.90f, 0.92f, 0.85f, 0.55f};
         const float kZoneMetallic[7] = {0.05f, 0.02f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+
+        std::string utf8(const fs::path& p)
+        {
+            const std::u8string s = p.u8string();
+            return std::string(s.begin(), s.end());
+        }
+        fs::path fromUtf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
 
         // Vraća tekući folder na staro mjesto i kad prikaz završi greškom.
         class ScopedWorkingDirectory
@@ -130,7 +138,11 @@ namespace prs::viewer
         class ErodedTerrainScene : public Scene
         {
         public:
-            explicit ErodedTerrainScene(const ErodedTerrainView& view) : _view(view) {}
+            ErodedTerrainScene(const ErodedTerrainView& view, fs::path launchDirectory)
+                : _view(view), _launchDirectory(std::move(launchDirectory))
+            {
+                std::snprintf(_texturePathInput, sizeof(_texturePathInput), "%s", view.texturePath.c_str());
+            }
 
             bool Setup()
             {
@@ -165,6 +177,8 @@ namespace prs::viewer
 
                 if (!RebuildMeshes())
                     return false;
+                if (!_view.texturePath.empty())
+                    LoadTexture(_view.texturePath);
 
                 // Kamera: iznad južnog ruba, pogled prema sjeveru i dolje, cijeli teren u kadru.
                 const float extent = std::max(_worldWidth, _worldDepth);
@@ -237,6 +251,44 @@ namespace prs::viewer
                     ImGui::PushStyleColor(ImGuiCol_Text, Pal::TextDim);
                     ImGui::TextWrapped("Srednji klik (tockic) + povlacenje: okretanje oko tacke pod kursorom.");
                     ImGui::PopStyleColor();
+                    ImGui::Spacing();
+                }
+
+                if (SectionHeader("Tekstura (opciono)", false))
+                {
+                    ImGui::PushStyleColor(ImGuiCol_Text, Pal::TextDim);
+                    ImGui::TextWrapped("Slika (PNG/JPG) preko terena, npr. satelitski snimak istog podrucja ili tekstura trave/stijene. "
+                                       "Automatski se ucita <ime>.tekstura.png pored height mape.");
+                    ImGui::PopStyleColor();
+                    ImGui::SetNextItemWidth(-1);
+                    ImGui::InputTextWithHint("##texpath", "C:\\put\\do\\slike.png", _texturePathInput, sizeof(_texturePathInput));
+                    if (ImGui::Button("Ucitaj"))
+                        LoadTexture(_texturePathInput);
+                    if (_texture)
+                    {
+                        ImGui::SameLine();
+                        if (ImGui::Button("Ukloni"))
+                        {
+                            _texture.reset();
+                            _materialInstance->SetTexture(TextureSlot::Albedo, nullptr);
+                            _textureStatus.clear();
+                        }
+                    }
+                    if (!_textureStatus.empty())
+                        ImGui::TextWrapped("%s", _textureStatus.c_str());
+                    if (_texture)
+                    {
+                        static const char* kTexModes[] = {"Preko cijelog terena", "Ponavljaj (plocice)"};
+                        ImGui::SetNextItemWidth(-90);
+                        ImGui::Combo("Nacin", &_textureMode, kTexModes, IM_ARRAYSIZE(kTexModes));
+                        ImGui::SetNextItemWidth(-90);
+                        ImGui::SliderFloat("Jacina", &_textureMix, 0.0f, 1.0f, "%.2f");
+                        if (_textureMode == 1)
+                        {
+                            ImGui::SetNextItemWidth(-90);
+                            ImGui::SliderFloat("Plocica [m]", &_textureTileMeters, 1.0f, 2000.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
+                        }
+                    }
                     ImGui::Spacing();
                 }
 
@@ -332,6 +384,34 @@ namespace prs::viewer
                 return true;
             }
 
+            void LoadTexture(const std::string& pathText)
+            {
+                if (pathText.empty())
+                    return;
+                fs::path path = fromUtf8(pathText);
+                if (path.is_relative())
+                    path = _launchDirectory / path; // tekući folder je za vrijeme prikaza folder renderera
+                std::error_code ec;
+                if (!fs::is_regular_file(path, ec))
+                {
+                    _textureStatus = "Fajl ne postoji: " + utf8(path);
+                    return;
+                }
+                // Red 0 slike = sjeverni rub terena (kao height mapa), pa se slika ne okreće pri učitavanju.
+                auto texture = std::make_shared<Texture2D>(utf8(path), TextureColorSpace::sRGB, SamplerDesc{}, false);
+                if (!texture->IsValid())
+                {
+                    _textureStatus = "Slika nije ucitana (podrzano: PNG, JPG; putanja bez nasih slova).";
+                    return;
+                }
+                _texture = std::move(texture);
+                _materialInstance->SetTexture(TextureSlot::Albedo, _texture);
+                if (_textureMix <= 0.0f)
+                    _textureMix = 1.0f;
+                _textureStatus = "Ucitano: " + utf8(path.filename()) + " (" + std::to_string(_texture->GetWidth()) + " x " +
+                                 std::to_string(_texture->GetHeight()) + ")";
+            }
+
             const TerrainHeightfield& shownHeightfield() const { return _showOriginal ? _originalField : _erodedField; }
 
             // Street View: visina očiju i brzina hoda u jedinicama svijeta (vertikala je uvećana kao i teren).
@@ -357,6 +437,9 @@ namespace prs::viewer
                 _shader->SetUniform("u_HeightScale", _heightScale);
                 _shader->SetUniform("u_FogDensity", _fogDensity);
                 _shader->SetUniform("u_FogColor", glm::vec3(0.58f, 0.65f, 0.78f));
+                _shader->SetUniform("u_TerrainTextureMix", _texture ? _textureMix : 0.0f);
+                _shader->SetUniform("u_TerrainTextureMode", _textureMode);
+                _shader->SetUniform("u_TerrainTextureTiling", std::max(_textureTileMeters * _unitsPerMeter, 1e-4f));
                 ShaderProgram::Unbind();
             }
 
@@ -373,6 +456,14 @@ namespace prs::viewer
             TerrainHeightfield _originalField;
             float _unitsPerMeter = 1.0f;
             float _eyeHeightMeters = 2.0f;
+
+            fs::path _launchDirectory;            // tekući folder programa prije prikaza (za relativne putanje)
+            char _texturePathInput[1024] = {};
+            std::shared_ptr<Texture2D> _texture;  // opciona tekstura preko terena
+            std::string _textureStatus;
+            int _textureMode = 0;                 // 0 = preko cijelog terena, 1 = pločice
+            float _textureMix = 1.0f;
+            float _textureTileMeters = 50.0f;
             std::size_t _terrainIndex = 0;
             bool _terrainAdded = false;
 
@@ -407,6 +498,7 @@ namespace prs::viewer
         if (view.runtimeDirectory.empty() || !fs::is_regular_file(fs::path(view.runtimeDirectory) / "assets" / "shaders" / "terrain.frag", ec))
             return "nisu pronađeni shaderi renderera (assets/shaders u " + view.runtimeDirectory + ")";
 
+        const fs::path launchDirectory = fs::current_path(ec);
         ScopedWorkingDirectory cwd(view.runtimeDirectory);
         if (!cwd.ok())
             return "ne mogu otvoriti folder renderera " + view.runtimeDirectory;
@@ -420,7 +512,7 @@ namespace prs::viewer
             if (!app.Initialize())
                 return "renderer se nije pokrenuo (OpenGL prozor nije otvoren)";
             {
-                ErodedTerrainScene scene(view);
+                ErodedTerrainScene scene(view, launchDirectory);
                 if (scene.Setup())
                     app.Run(scene);
                 else
