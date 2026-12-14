@@ -2,7 +2,7 @@
 
 Seminarski projekat iz predmeta **Paralelni računarski sistemi** (ETF Sarajevo).
 
-`prs_erosion` je **konzolni simulator hidrauličke erozije terena** zasnovan na **metodi virtuelnih cijevi**
+`prs_erosion` je **simulator hidrauličke erozije terena** zasnovan na **metodi virtuelnih cijevi**
 (Virtual Pipes / hydrostatic pipe model; Mei, Decaudin, Hu 2007; Šťava i dr. 2008). Teren se **odabere na karti
 svijeta** (stvarne visine i razmjera se preuzimaju automatski) ili učita iz height mape (PNG ili JPEG). Korisnik
 zatim u pregledniku na pregledu terena **nacrta oblak** (površinu na koju pada kiša) i unese ukupnu količinu kiše u
@@ -52,7 +52,7 @@ skala: m/piksel, min/max (ako nije ───┘          (adaptivni korak Δt, f
       erodirana height mapa (16-bitni PNG, ista skala) + mapa razlike + poređenje + dubina vode + izvještaj
 ```
 
-- **Ulaz:** teren odabran na karti (meni **[1]**) ili height mapa `.png` / `.jpg` / `.jpeg` (crno = najniže,
+- **Ulaz:** teren odabran na karti u pregledniku ili height mapa `.png` / `.jpg` / `.jpeg` (crno = najniže,
   bijelo = najviše), oblak (elipsa, pravougaonik ili cijela mapa – kiša pada samo ispod njega), ukupna kiša
   [L/m²], trajanje kiše [h], opcioni period oticanja bez kiše [h] i rubni uslov – sve se unosi u pregledniku. Fizička skala
   (veličina ćelije, min/max visina) dolazi s karte ili je zadaje korisnik.
@@ -69,7 +69,7 @@ skripte (`scripts/`).
 
 ### Windows (Visual Studio)
 
-**Najkraće:** u PowerShellu u folderu projekta ukucaj `.\Pokreni` (pa u meniju **[1]** odaberi teren na karti). Skripta sama izgradi samo izmijenjene fajlove
+**Najkraće:** u PowerShellu u folderu projekta ukucaj `.\Pokreni`; odmah se otvori birač terena u pregledniku. Skripta sama izgradi samo izmijenjene fajlove
 (prvi put i konfiguriše CMake) i pokrene program. `.\Pokreni test` pokreće testove, a argumenti se prosljeđuju
 programu (`.\Pokreni --input teren.png --rain 100 --hours 3`).
 
@@ -101,7 +101,7 @@ izgradi drugom komandom.)
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ./build/prs_erosion_tests        # 44 testa, očekuje se "neuspjelih provjera: 0"
-./build/prs_erosion              # interaktivni meni
+./build/prs_erosion              # otvara birač terena u pregledniku
 ```
 
 ## 3. Pokretanje simulacije
@@ -113,13 +113,13 @@ erodiranim terenom (vidi [odjeljak 3.1](#31-izlaz-kroz-renderer)); fajlovi u `ou
 
 | Način | Kako | Skala terena |
 |---|---|---|
-| **[1] Karta** (interaktivno) | program otvori birač u pregledniku; teren, oblak i padavine stižu automatski | automatski (`.terrain.json`, `.kisa.json`) |
+| **Karta** (bez argumenata) | program odmah otvori birač u pregledniku; teren, oblak i padavine stižu automatski | automatski (`.terrain.json`, `.kisa.json`) |
 | **Komandna linija** | `--input tereni/<ime>.png --rain-config tereni/<ime>.kisa.json` ili `--rain … --hours … [--cloud …]` | obavezno `<ime>.terrain.json` pored slike |
 
 ### Odabir terena na karti (birač terena)
 
-Umjesto da veličinu ćelije i visine unosiš napamet, teren možeš odabrati na karti. U meniju odaberi **[1] Odaberi teren
-na karti**:
+Umjesto da veličinu ćelije i visine unosiš napamet, teren biraš na karti. Pokreni program bez argumenata
+(ili dvoklikom); nema menija, birač se odmah otvori:
 
 1. Program pokrene mali **lokalni server** (samo `127.0.0.1`, nije dostupan s mreže) i otvori birač u pregledniku na
    adresi `http://127.0.0.1:<port>/?token=<nasumični token>`. Na vrhu stranice piše „Povezano s programom“.
@@ -146,7 +146,8 @@ na karti**:
    pa radi i dok glavna dretva računa. U konzoli ostaju samo trajni redovi na svakih 5 %. Nakon simulacije u istoj
    kartici se može odmah odabrati sljedeći teren.
 
-Dok program čeka preglednik, **Enter** prekida čekanje i vraća u meni. Dok simulacija radi, novi upload se odbija (409). Upload bez ispravnog tokena ili s tuđim
+Program radi dok se njegov prozor ne zatvori (ili `Ctrl+C`); tu je samo ispis toka rada. Ako je pokrenut dvoklikom,
+prozor se spusti na traku zadataka. Nakon zatvaranja renderera program opet čeka teren iz iste kartice. Dok simulacija radi, novi upload se odbija (409). Upload bez ispravnog tokena ili s tuđim
 `Host` zaglavljem server odbija, a ime fajla iz preglednika se čisti (nema izlaska iz foldera `tereni/`).
 
 Isto vrijedi za komandnu liniju: uz sliku mora postojati `<ime>.terrain.json` (`--terrain-json FAJL` navodi drugi
@@ -167,11 +168,11 @@ Kako radi i šta treba znati:
   JSON: „SRTM data courtesy of the U.S. Geological Survey“, „Produced using Copernicus data and information funded by
   the European Union - EU-DEM layers“, Mapzen/AWS Terrain Tiles, © OpenStreetMap contributors.
 - Ako program ne može sam otvoriti preglednik, ispiše adresu `http://127.0.0.1:…`; otvori je ručno. Ako lokalni server
-  ne može da se pokrene, program to prijavi i vraća se u meni.
+  ne može da se pokrene, program to prijavi i završi s kodom 1.
 
-### Primjer interaktivne sesije
+### Primjer ispisa programa
 
-Sve poruke su na bosanskom. U konzoli se bira samo opcija menija; sve ostalo se unosi u pregledniku.
+Sve poruke su na bosanskom. U konzoli se ništa ne unosi; sve se bira u pregledniku.
 
 ```
 ================================================
@@ -179,16 +180,10 @@ Sve poruke su na bosanskom. U konzoli se bira samo opcija menija; sve ostalo se 
                   PRS PROJECT
 ================================================
 
-[1] Odaberi teren na karti (otvara preglednik)
-[2] Izlaz
-
-Odaberite opciju:
-> 1
-
 Otvaram birač terena u pregledniku:
   http://127.0.0.1:52155/?token=…
 
-Čekam teren iz preglednika... (Enter = odustani)
+Čekam teren iz preglednika... (izlaz: zatvorite ovaj prozor ili Ctrl+C)
 
 Teren je primljen iz preglednika (312 KB) i spremljen:
   tereni/teren_N43.707_E018.266_512x512.png
@@ -282,7 +277,7 @@ Kodovi izlaza: 0 uspjeh, 1 neispravni argumenti, 2 mapa nije učitana, 3 simulac
 
 Kad simulacija završi i fajlovi su upisani, program otvara prozor **OpenGL forward renderera**
 ([bazman11/opengl-forward-renderer-erosion](https://github.com/bazman11/opengl-forward-renderer-erosion)) s
-erodiranim terenom. Prozor se zatvara običnim zatvaranjem, nakon čega se program vraća u meni.
+erodiranim terenom. Prozor se zatvara običnim zatvaranjem, nakon čega program čeka sljedeći teren iz preglednika.
 
 - **Realan teren** (zadani prikaz): tlo je složeno u slojeve **trava → zemlja → šljunak → kamen**. Gdje je erozija
   snizila teren, gornji slojevi su odneseni i vidi se kamen; kamen ostaje kamen. Gdje se materijal istaložio vidi se

@@ -3,7 +3,7 @@ setlocal
 rem ---------------------------------------------------------------------------------------------
 rem  Pokreni - izgradi (samo izmijenjene fajlove) i pokreni prs_erosion iz korijena projekta.
 rem
-rem    Pokreni                 interaktivni meni (karta, fajl, izlaz)
+rem    Pokreni                 odmah otvara birac terena u pregledniku
 rem    Pokreni test            samo testovi (prs_erosion_tests)
 rem    Pokreni --input X ...   komandna linija; svi argumenti se prosljedjuju programu
 rem

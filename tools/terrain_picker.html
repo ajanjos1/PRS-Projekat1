@@ -711,8 +711,8 @@ window.TerrainPicker = TerrainPicker;
       startProgress();
     } catch (e) {
       note.className = "note warn";
-      note.textContent = "Slanje nije uspjelo (" + e.message + "). Program je možda zatvoren, vraćen u meni ili još računa prethodnu simulaciju. " +
-        "Sačekajte kraj simulacije, u programu odaberite opciju 1 ili preuzmite fajlove ispod.";
+      note.textContent = "Slanje nije uspjelo (" + e.message + "). Program je možda zatvoren ili još računa prethodnu simulaciju. " +
+        "Sačekajte kraj simulacije, ponovo pokrenite program ili preuzmite fajlove ispod.";
       $("sendRow").hidden = false;
     }
   }
