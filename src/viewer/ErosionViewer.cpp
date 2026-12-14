@@ -207,6 +207,7 @@ namespace prs::viewer
                 cam.SetPosition({0.0f, _heightScale + 0.42f * extent, 0.5f * _worldDepth + 0.35f * extent});
                 cam.SetOrientation(-90.0f, -35.0f);
                 SetCamera(cam);
+                SetMapDragEnabled(true); // lijevi klik + povlačenje pomjera mapu
                 m_cameraFreeFlySpeed = 0.08f * std::max(_worldWidth, _worldDepth);
                 return true;
             }
@@ -249,6 +250,8 @@ namespace prs::viewer
             {
                 Scene::OnImGuiRender();
                 DrawOverlayButtons();
+                if (IsMapDragActive())
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
             }
 
             bool RaycastSurface(const glm::vec3& origin, const glm::vec3& dir, glm::vec3& outHit) const override
@@ -299,6 +302,7 @@ namespace prs::viewer
                     if (ImGui::SliderFloat("Visina ociju", &_eyeHeightMeters, 0.5f, 50.0f, "%.1f m", ImGuiSliderFlags_Logarithmic))
                         UpdateWalkingScale();
                     ImGui::PushStyleColor(ImGuiCol_Text, Pal::TextDim);
+                    ImGui::TextWrapped("Lijevi klik + povlacenje: pomjeranje mape (u Street View: gledanje okolo).");
                     ImGui::TextWrapped("Srednji klik (tockic) + povlacenje: okretanje oko tacke pod kursorom.");
                     ImGui::PopStyleColor();
                     ImGui::Spacing();
@@ -386,7 +390,7 @@ namespace prs::viewer
                     ImGui::DragFloat("Magla", &_fogDensity, 0.0001f, 0.0f, 0.02f, "%.4f");
                     ImGui::Spacing();
                     ImGui::PushStyleColor(ImGuiCol_Text, Pal::TextDim);
-                    ImGui::TextWrapped("Kamera: WASD + mis (TAB oslobadja mis), srednji klik okrece oko tacke pod kursorom, X sakriva panel. Zatvorite prozor za povratak u program.");
+                    ImGui::TextWrapped("Kamera: povucite mapu lijevim klikom, WASD + mis (TAB oslobadja mis), srednji klik okrece oko tacke pod kursorom, X sakriva panel. Zatvorite prozor za povratak u program.");
                     ImGui::PopStyleColor();
                 }
             }

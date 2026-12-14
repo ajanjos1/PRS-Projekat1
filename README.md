@@ -294,6 +294,8 @@ erodiranim terenom. Prozor se zatvara običnim zatvaranjem, nakon čega program 
 - Teksture tla se čitaju iz `renderer/assets/textures/terrain` (`grass`, `soil`, `gravel`, `rock`, `sediment` +
   `_diff.jpg`, `_nor_gl.jpg`, `_rough.jpg`, `_disp.jpg`). Sloj koji nema slike renderer napravi sam.
 - Kamera: WASD + miš, `TAB` oslobađa miš, `X` sakriva panel, `F11` cijeli ekran.
+- **Lijevi klik + povlačenje**: mapa se pomjera mišem (tačka terena ostaje pod kursorom, visina kamere se ne mijenja,
+  osim kad treba preći brdo). U Street View isti pokret okreće pogled.
 - **Srednji klik (točkić) + povlačenje**: kamera se okreće oko tačke terena pod kursorom.
 - **Street View figura** (panel *Kamera*): prevuci žutu figuru na teren (ili klikni figuru pa tačku na terenu) – kamera
   stane na to mjesto na visini očiju (zadano 2 m), WASD hoda po terenu, „Nazad u pogled iz zraka“ vraća prethodni pogled.

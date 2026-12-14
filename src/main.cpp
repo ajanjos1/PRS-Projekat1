@@ -564,7 +564,7 @@ namespace
         }
         out << "\nOtvaram renderer sa erodiranim terenom (crveno = erozija).\n"
                "Dugmad na vrhu prozora: teren prije / poslije erozije i crvena oznaka erozije.\n"
-               "Kamera: WASD + miš, TAB oslobađa miš, X sakriva panel. Zatvorite prozor za nastavak.\n"
+               "Kamera: povucite mapu lijevim klikom, WASD + miš, TAB oslobađa miš, X sakriva panel. Zatvorite prozor za nastavak.\n"
             << std::flush;
         const std::string error = viewer::showErodedTerrain(view);
         if (error.empty())
