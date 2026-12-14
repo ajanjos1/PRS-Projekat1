@@ -556,6 +556,9 @@ namespace
         const auto toFloat = [](const Grid2D<double>& g) { return std::vector<float>(g.values().begin(), g.values().end()); };
         view.originalMeters = toFloat(sim.initialTerrain());
         view.erodedMeters = toFloat(sim.state().terrain);
+        view.waterDepthMeters = toFloat(sim.state().water);
+        view.velocityX = toFloat(sim.state().velocityX);
+        view.velocityY = toFloat(sim.state().velocityY);
         view.waterMaxDepthMeters = toFloat(sim.state().maxWaterDepth);
         view.runtimeDirectory = rendererRuntimeDirectory();
         // Opciona tekstura terena pored height mape: <ime>.tekstura.png / .jpg (npr. satelitski snimak istog područja).
@@ -578,7 +581,8 @@ namespace
                    "    Ponovo izgradite projekat (CMake ga kopira pri svakom buildu).\n";
             return;
         }
-        out << "\nOtvaram renderer sa erodiranim terenom (crveno = erozija, plavo = taloženje).\n"
+        out << "\nOtvaram renderer sa erodiranim terenom (crveno = erozija).\n"
+               "Dugmad na vrhu prozora: teren prije / poslije erozije i crvena oznaka erozije.\n"
                "Kamera: WASD + miš, TAB oslobađa miš, X sakriva panel. Zatvorite prozor za nastavak.\n"
             << std::flush;
         const std::string error = viewer::showErodedTerrain(view);

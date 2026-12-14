@@ -284,11 +284,20 @@ Kad simulacija završi i fajlovi su upisani, program otvara prozor **OpenGL forw
 ([bazman11/opengl-forward-renderer-erosion](https://github.com/bazman11/opengl-forward-renderer-erosion)) s
 erodiranim terenom. Prozor se zatvara običnim zatvaranjem, nakon čega se program vraća u meni.
 
-- Teren se crta renderovim PBR shaderom za teren (zone visina/nagiba, sjene, magla). Visine su **tačno** visine iz
-  simulacije (renderer ne primjenjuje svoje zaglađivanje ni proceduralnu eroziju na ovaj teren).
-- Panel **Terrain** (otvoren prema zadanim postavkama): prebacivanje **Erodirani teren / Original**, način prikaza
-  (teren, teren + erozija, samo erozija/taloženje, visina, nagib, normale), prag pune boje, vertikalno uvećanje.
-- Boje: **crveno = erozija** (teren snižen), **plavo = taloženje** (teren podignut); razlika Δh = poslije − prije.
+- **Realan teren** (zadani prikaz): tlo je složeno u slojeve **trava → zemlja → šljunak → kamen**. Gdje je erozija
+  snizila teren, gornji slojevi su odneseni i vidi se kamen; kamen ostaje kamen. Gdje se materijal istaložio vidi se
+  nanos (pijesak i sitni šljunak). Strme padine su kamene i bez erozije. Slojevi su samo prikaz: simulacija ne zna za
+  vrstu tla, nego se sloj bira iz nagiba i Δh = poslije − prije. Visine su **tačno** visine iz simulacije.
+- Dugmad na vrhu prozora: **Prije erozije**, **Poslije erozije** i **Crvena oznaka**. Poslije erozije se na erodiranom
+  dijelu vidi kamen obojen crveno; oznaka se može isključiti. Taloženje (plavo) se uključuje u panelu.
+- **Voda**: dubina na kraju simulacije ili najveća dubina u toku simulacije (panel *Prikaz*), s talasima po brzini toka.
+  Sloj tanji od 5 cm se ne crta. Prije erozije vode nema.
+- **Trava**: izbliza (npr. u Street View) se crtaju vlati, samo tamo gdje je trava ostala.
+- Panel **Terrain** (otvoren prema zadanim postavkama): isti izbor prije/poslije, *Dubina do kamena* (sniženje na kojem
+  je kamen potpuno otkriven; zadano pola tipične promjene, najviše 1 m), način prikaza (realan teren, boje po visini,
+  samo erozija/taloženje, visina, nagib, normale), prag pune boje, vertikalno uvećanje.
+- Teksture tla se čitaju iz `renderer/assets/textures/terrain` (`grass`, `soil`, `gravel`, `rock`, `sediment` +
+  `_diff.jpg`, `_nor_gl.jpg`, `_rough.jpg`, `_disp.jpg`). Sloj koji nema slike renderer napravi sam.
 - Kamera: WASD + miš, `TAB` oslobađa miš, `X` sakriva panel, `F11` cijeli ekran.
 - **Srednji klik (točkić) + povlačenje**: kamera se okreće oko tačke terena pod kursorom.
 - **Street View figura** (panel *Kamera*): prevuci žutu figuru na teren (ili klikni figuru pa tačku na terenu) – kamera

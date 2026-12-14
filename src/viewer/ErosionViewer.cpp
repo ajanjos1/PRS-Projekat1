@@ -4,6 +4,10 @@
 // dodatnog zaglađivanja ili proceduralne erozije renderera) → TerrainMeshBuilder → RenderItem u sceni. Razlika
 // Δh = poslije − prije ide u vrhove mreže, pa terrain.frag može obojiti eroziju (crveno) i taloženje (plavo).
 //
+// Realan prikaz: tlo je složeno u slojeve trava → zemlja → šljunak → kamen (TerrainSurfaceLayers). Gdje je teren snižen,
+// gornji slojevi su odneseni i vidi se kamen; kamen ostaje kamen, a gdje je materijal istaložen vidi se nanos. Voda
+// (dubina iz simulacije), vlati trave i nebo crtaju se kroz TerrainEnvironment.
+//
 // Renderer učitava shadere relativno na tekući folder ("assets/shaders/..."), zato se za vrijeme prikaza tekući
 // folder privremeno prebaci u runtimeDirectory (CMake tamo kopira assets/shaders i config/settings.json).
 
@@ -21,9 +25,11 @@
 #include "scene/RenderItem.h"
 #include "scene/Scene.h"
 #include "terrain/TerrainData.h"
+#include "terrain/TerrainEnvironment.h"
 #include "terrain/TerrainGenerator.h"
 #include "terrain/TerrainMeshBuilder.h"
 #include "terrain/TerrainRaycast.h"
+#include "terrain/TerrainSurfaceLayers.h"
 #include "ui/UITheme.h"
 
 #include <imgui.h>
@@ -57,6 +63,11 @@ namespace prs::viewer
         // najniža tačka terena podigne na ovaj dio raspona (niže boje palete se ne koriste).
         constexpr float kPaletteBase = 0.12f;
         constexpr float kWorldSize = 512.0f; // duža stranica terena u jedinicama svijeta renderera
+        constexpr float kMinWaterDepth = 0.05f; // [m] tanji sloj vode se ne crta (kiša ostavlja film posvuda)
+        const glm::vec3 kSunDirection{-0.5f, -1.0f, -0.4f};
+        const glm::vec3 kFogColor{0.58f, 0.65f, 0.78f};
+
+        enum WaterView { kWaterNone = 0, kWaterFinal = 1, kWaterMax = 2 };
 
         const float kZoneRoughness[7] = {0.20f, 0.35f, 0.80f, 0.90f, 0.92f, 0.85f, 0.55f};
         const float kZoneMetallic[7] = {0.05f, 0.02f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
@@ -153,6 +164,9 @@ namespace prs::viewer
                     _delta[i] = _view.erodedMeters[i] - _view.originalMeters[i];
                 _stats = computeStats(_view, _delta);
                 _erosionRange = _stats.typicalChange;
+                // Dubina na kojoj se pojavi kamen prati jačinu erozije u ovoj simulaciji, ali nije deblja od 1 m.
+                _rockDepth = std::clamp(0.5f * _stats.typicalChange, 0.005f, 1.0f);
+                _water = hasWater(_view.waterDepthMeters) ? kWaterFinal : kWaterNone;
 
                 _shader = AssetImporter::LoadShader("assets/shaders/terrain.vert", "assets/shaders/terrain.frag");
                 if (!_shader || !_shader->IsValid())
@@ -163,11 +177,18 @@ namespace prs::viewer
                 _material = std::make_shared<Material>(_shader);
                 _materialInstance = std::make_unique<MaterialInstance>(_material);
 
+                // Teksture tla: fotografije iz assets/textures/terrain ako postoje, inače ih renderer sam napravi.
+                if (!_layers.Load("assets/textures/terrain") || !_environment.Load())
+                {
+                    spdlog::error("[ErosionViewer] Realan prikaz terena nije pripremljen (teksture ili shaderi)");
+                    return false;
+                }
+
                 SetClearColor({0.45f, 0.65f, 0.88f, 1.0f});
                 SetSkyboxVisible(false);
                 SetAmbientLight({0.45f, 0.52f, 0.62f}, 0.25f);
                 GetLights().SetDirectionalLight(DirectionalLightBuilder()
-                                                    .Direction({-0.5f, -1.0f, -0.4f})
+                                                    .Direction(kSunDirection)
                                                     .Color({1.0f, 0.97f, 0.88f})
                                                     .Intensity(4.0f)
                                                     .CastShadow(true)
@@ -193,14 +214,41 @@ namespace prs::viewer
             void OnUpdate(float deltaTime, IInputProvider& input) override
             {
                 UpdateStandardCameraAndPlayer(deltaTime, input, _playerPos, _moveDirXZ);
+                _time += deltaTime;
                 if (_needsRebuild)
                 {
                     _needsRebuild = false;
                     RebuildMeshes();
                 }
+                if (_surfaceDirty || _environmentShowsOriginal != _showOriginal)
+                    UpdateEnvironment();
                 if (_terrainAdded)
                     GetObject(_terrainIndex).mesh = _showOriginal ? _originalMesh.get() : _erodedMesh.get();
                 ApplyUniforms();
+                _layers.Bind(); // jedinice 12 i 13; materijali ih ne diraju, pa ostaju vezane cijeli frejm
+            }
+
+            void OnPostRender() override
+            {
+                TerrainEnvironment::FrameParams frame;
+                frame.camera = &GetCamera();
+                frame.layers = &_layers;
+                frame.time = _time;
+                frame.fogDensity = _fogDensity;
+                frame.fogColor = kFogColor;
+                frame.turbidity = _turbidity;
+                frame.rockDepth = _rockDepth;
+                frame.sedimentDepth = sedimentDepth();
+                frame.showErosion = !_showOriginal;
+                frame.drawWater = waterVisible();
+                frame.drawGrass = _grass && _mode == 0;
+                _environment.Draw(frame);
+            }
+
+            void OnImGuiRender() override
+            {
+                Scene::OnImGuiRender();
+                DrawOverlayButtons();
             }
 
             bool RaycastSurface(const glm::vec3& origin, const glm::vec3& dir, glm::vec3& outHit) const override
@@ -234,11 +282,13 @@ namespace prs::viewer
                     ImGui::Text("Najvece povisenje: %.3f m", _stats.maxRaise);
                     ImGui::Text("Celija promijenjeno > 1 mm: %lld", _stats.changedCells);
                     ImGui::Spacing();
-                    int shown = _showOriginal ? 1 : 0;
-                    ImGui::RadioButton("Erodirani teren", &shown, 0);
+                    if (ImGui::RadioButton("Prije erozije", _showOriginal))
+                        _showOriginal = true;
                     ImGui::SameLine();
-                    ImGui::RadioButton("Original", &shown, 1);
-                    _showOriginal = (shown == 1);
+                    if (ImGui::RadioButton("Poslije erozije", !_showOriginal))
+                        _showOriginal = false;
+                    ImGui::Checkbox("Oznaci eroziju crveno", &_markErosion);
+                    ImGui::Checkbox("Oznaci talozenje plavo", &_markDeposition);
                     ImGui::Spacing();
                 }
 
@@ -294,11 +344,29 @@ namespace prs::viewer
 
                 if (SectionHeader("Prikaz"))
                 {
-                    static const char* kModes[] = {"Teren", "Teren + erozija", "Samo erozija / talozenje", "Visina",
+                    static const char* kModes[] = {"Realan teren", "Boje po visini", "Samo erozija / talozenje", "Visina",
                                                    "Nagib", "Normale"};
                     ImGui::SetNextItemWidth(-1);
                     ImGui::Combo("##mode", &_mode, kModes, IM_ARRAYSIZE(kModes));
-                    if (_mode == 1 || _mode == 2)
+                    if (_mode == 0)
+                    {
+                        const float maxDepth = std::max({_stats.maxLowering, 2.0f * _rockDepth, 0.02f});
+                        ImGui::SliderFloat("Dubina do kamena [m]", &_rockDepth, 0.002f, maxDepth, "%.3f", ImGuiSliderFlags_Logarithmic);
+                        ImGui::Checkbox("Vlati trave (izbliza)", &_grass);
+                    }
+                    if (!_view.waterDepthMeters.empty() || !_view.waterMaxDepthMeters.empty())
+                    {
+                        static const char* kWater[] = {"Bez vode", "Na kraju simulacije", "Najveca dubina"};
+                        int water = _water;
+                        if (ImGui::Combo("Voda", &water, kWater, IM_ARRAYSIZE(kWater)))
+                        {
+                            _water = water;
+                            _surfaceDirty = true;
+                        }
+                        if (_water != kWaterNone)
+                            ImGui::SliderFloat("Mutnoca vode", &_turbidity, 0.0f, 1.0f, "%.2f");
+                    }
+                    if (_mode <= 2)
                     {
                         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.35f, 0.30f, 1.0f));
                         ImGui::TextUnformatted("crveno = erozija (snizeno)");
@@ -309,7 +377,7 @@ namespace prs::viewer
                         const float maxRange = std::max({_stats.maxLowering, _stats.maxRaise, 0.01f});
                         ImGui::SliderFloat("Puna boja od [m]", &_erosionRange, 0.001f, maxRange, "%.3f",
                                            ImGuiSliderFlags_Logarithmic);
-                        if (_mode == 1)
+                        if (_mode != 2)
                             ImGui::SliderFloat("Jacina boje", &_overlayStrength, 0.05f, 1.0f, "%.2f");
                     }
                     ImGui::SliderFloat("Vertikalno uvecanje", &_verticalExaggeration, 1.0f, 10.0f, "%.1fx");
@@ -324,6 +392,84 @@ namespace prs::viewer
             }
 
         private:
+            static bool hasWater(const std::vector<float>& depth)
+            {
+                return std::any_of(depth.begin(), depth.end(), [](float d) { return d > kMinWaterDepth; });
+            }
+
+            // Voda je rezultat simulacije, pa je na terenu prije erozije nema.
+            bool waterVisible() const { return _water != kWaterNone && !_showOriginal && _mode <= 1; }
+
+            float sedimentDepth() const { return std::max(0.5f * _rockDepth, 1e-3f); }
+
+            // Dugmad iznad 3D prikaza: teren prije / poslije erozije i crvena oznaka erozije.
+            void DrawOverlayButtons()
+            {
+                const ImGuiIO& io = ImGui::GetIO();
+                ImGui::SetNextWindowPos({0.5f * io.DisplaySize.x, 64.0f}, ImGuiCond_Always, {0.5f, 0.0f});
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14.0f, 7.0f));
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 9.0f);
+                ImGui::PushStyleColor(ImGuiCol_WindowBg, Pal::Bg1);
+                const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                               ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize |
+                                               ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
+                if (ImGui::Begin("##PrijePoslije", nullptr, flags))
+                {
+                    const auto button = [](const char* label, bool active, const ImVec4& color) {
+                        ImGui::PushStyleColor(ImGuiCol_Button, active ? color : ImVec4(0.20f, 0.20f, 0.23f, 1.0f));
+                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? color : ImVec4(0.30f, 0.30f, 0.34f, 1.0f));
+                        ImGui::PushStyleColor(ImGuiCol_ButtonActive, color);
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, active ? 1.0f : 0.75f));
+                        const bool clicked = ImGui::Button(label);
+                        ImGui::PopStyleColor(4);
+                        return clicked;
+                    };
+                    const ImVec4 green(0.20f, 0.50f, 0.26f, 1.0f), red(0.74f, 0.17f, 0.13f, 1.0f);
+                    if (button("Prije erozije", _showOriginal, green))
+                        _showOriginal = true;
+                    ImGui::SameLine();
+                    if (button("Poslije erozije", !_showOriginal, green))
+                    {
+                        _showOriginal = false;
+                        _markErosion = true;
+                    }
+                    ImGui::SameLine(0.0f, 22.0f);
+                    ImGui::BeginDisabled(_showOriginal);
+                    if (button(_markErosion ? "Crvena oznaka: DA" : "Crvena oznaka: NE", _markErosion && !_showOriginal, red))
+                        _markErosion = !_markErosion;
+                    ImGui::EndDisabled();
+                }
+                ImGui::End();
+                ImGui::PopStyleColor();
+                ImGui::PopStyleVar(4);
+            }
+
+            // Voda i podloga za travu za teren koji se trenutno prikazuje.
+            void UpdateEnvironment()
+            {
+                _surfaceDirty = false;
+                _environmentShowsOriginal = _showOriginal;
+                const std::vector<float>& depth = _water == kWaterMax ? _view.waterMaxDepthMeters : _view.waterDepthMeters;
+                const std::size_t cells = _delta.size();
+                TerrainEnvironment::SurfaceDesc desc;
+                desc.heightfield = &shownHeightfield();
+                desc.heightDeltaMeters = _delta.data();
+                if (_water != kWaterNone && !_showOriginal && depth.size() == cells)
+                    desc.waterDepthMeters = depth.data();
+                if (_view.velocityX.size() == cells && _view.velocityY.size() == cells)
+                {
+                    desc.flowX = _view.velocityX.data();
+                    desc.flowZ = _view.velocityY.data(); // red slike raste prema jugu = +Z
+                }
+                desc.unitsPerMeter = _unitsPerMeter;
+                desc.verticalExaggeration = _verticalExaggeration;
+                desc.minWaterDepth = kMinWaterDepth;
+                desc.sunDirection = kSunDirection;
+                _environment.SetSurface(desc);
+            }
+
             bool RebuildMeshes()
             {
                 const double realWidth = _view.cellSizeMeters * _view.width;
@@ -368,6 +514,7 @@ namespace prs::viewer
                 _erodedField = std::move(eroded);
                 _originalField = std::move(original);
                 _unitsPerMeter = unitsPerMeter;
+                _surfaceDirty = true;
                 UpdateWalkingScale();
 
                 if (!_terrainAdded)
@@ -432,11 +579,21 @@ namespace prs::viewer
                 }
                 static const int kDebugForMode[] = {kDebugOff, kDebugOff, kDebugErosion, kDebugHeight, kDebugSlope, kDebugNormals};
                 _shader->SetUniform("u_DebugView", kDebugForMode[std::clamp(_mode, 0, 5)]);
-                _shader->SetUniform("u_ErosionOverlay", _mode == 1 ? _overlayStrength : 0.0f);
+                const bool overlay = !_showOriginal && (_markErosion || _markDeposition);
+                _shader->SetUniform("u_ErosionOverlay", overlay ? _overlayStrength : 0.0f);
+                _shader->SetUniform("u_ShowLowering", _markErosion ? 1 : 0);
+                _shader->SetUniform("u_ShowDeposition", _markDeposition ? 1 : 0);
+                TerrainSurfaceLayers::SetSamplerUniforms(*_shader);
+                _shader->SetUniform("u_RealisticMaterials", _mode == 0 ? 1 : 0);
+                _shader->SetUniform("u_UnitsPerMeter", _unitsPerMeter);
+                _shader->SetUniform("u_VerticalExaggeration", _verticalExaggeration);
+                _shader->SetUniform("u_RockDepth", _rockDepth);
+                _shader->SetUniform("u_SedimentDepth", sedimentDepth());
+                _shader->SetUniform("u_ShowErosion", _showOriginal ? 0.0f : 1.0f);
                 _shader->SetUniform("u_ErosionRange", std::max(_erosionRange, 1e-6f));
                 _shader->SetUniform("u_HeightScale", _heightScale);
                 _shader->SetUniform("u_FogDensity", _fogDensity);
-                _shader->SetUniform("u_FogColor", glm::vec3(0.58f, 0.65f, 0.78f));
+                _shader->SetUniform("u_FogColor", kFogColor);
                 _shader->SetUniform("u_TerrainTextureMix", _texture ? _textureMix : 0.0f);
                 _shader->SetUniform("u_TerrainTextureMode", _textureMode);
                 _shader->SetUniform("u_TerrainTextureTiling", std::max(_textureTileMeters * _unitsPerMeter, 1e-4f));
@@ -473,8 +630,20 @@ namespace prs::viewer
             float _verticalExaggeration = 1.5f;
             bool _needsRebuild = false;
 
-            int _mode = 1; // Teren + erozija
+            TerrainSurfaceLayers _layers;         // teksture trave, zemlje, šljunka, kamena i nanosa
+            TerrainEnvironment _environment;      // nebo, voda i vlati trave
+            bool _surfaceDirty = true;            // voda / podloga za travu se mora ponovo pripremiti
+            bool _environmentShowsOriginal = false;
+            float _time = 0.0f;
+
+            int _mode = 0; // Realan teren
             bool _showOriginal = false;
+            bool _markErosion = true;
+            bool _markDeposition = false;
+            int _water = kWaterNone;
+            float _turbidity = 0.45f;
+            float _rockDepth = 0.5f; // [m] sniženje na kojem je kamen potpuno otkriven
+            bool _grass = true;
             float _erosionRange = 0.1f;
             float _overlayStrength = 0.85f;
             float _fogDensity = 0.0003f;

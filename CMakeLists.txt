@@ -197,6 +197,15 @@ if(PRS_WITH_RENDERER)
             "${_prs_renderer_runtime}/config/settings.json"
     COMMENT "Kopiram shadere renderera u ${_prs_renderer_runtime}"
   )
+  # Fotografske teksture tla (trava, zemlja, šljunak, kamen, nanos). Ako ih renderer nema, sam napravi zamjenske.
+  get_target_property(_prs_renderer_root RendererLib RENDERER_ROOT_DIR)
+  if(EXISTS "${_prs_renderer_root}/assets/textures/terrain")
+    add_custom_command(TARGET prs_erosion POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_directory "${_prs_renderer_root}/assets/textures/terrain"
+              "${_prs_renderer_runtime}/assets/textures/terrain"
+      COMMENT "Kopiram teksture terena u ${_prs_renderer_runtime}"
+    )
+  endif()
 else()
   add_library(prs_viewer STATIC src/viewer/ErosionViewerStub.cpp)
   target_include_directories(prs_viewer PUBLIC include)
