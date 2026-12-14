@@ -2,6 +2,8 @@
 
 Seminarski projekat iz predmeta **Paralelni računarski sistemi** (ETF Sarajevo).
 
+Članovi tima:
+
 `prs_erosion` je **simulator hidrauličke erozije terena** zasnovan na **metodi virtuelnih cijevi**
 (Virtual Pipes / hydrostatic pipe model; Mei, Decaudin, Hu 2007; Šťava i dr. 2008). Teren se **odabere na karti
 svijeta** (stvarne visine i razmjera se preuzimaju automatski) ili učita iz height mape (PNG ili JPEG). Korisnik
