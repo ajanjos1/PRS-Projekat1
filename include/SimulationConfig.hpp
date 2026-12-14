@@ -4,7 +4,10 @@
 
 #include "Rainfall.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace prs
 {
@@ -95,6 +98,13 @@ namespace prs
         WaterFlowParameters flow;
         ErosionParameters erosion;
         LocalSteppingParameters localStepping;
+
+        // Četkica erozije (crta se mišem u pregledniku, vidi erosionMaskRle u TerrainMetadata.hpp): maska veličine
+        // širina × visina mreže, red po red; 1 = teren se tu smije erodirati, 0 = ne smije (kao da je odmah ispod
+        // površine stijena). Voda teče i sediment se taloži svuda kao i prije – erodirani materijal tok nosi niz
+        // padinu i izvan obojenog dijela. Prazno = erozija na cijeloj mapi (ponašanje prije četkice).
+        std::vector<std::uint8_t> erosionMask;
+        std::size_t erosionMaskCells() const; // broj ćelija s 1 (0 ako je maska prazna)
 
         double rainSeconds() const { return rainfall.durationSeconds(); }
         double runoffSeconds() const { return runoffHours * RainfallEvent::kSecondsPerHour; }

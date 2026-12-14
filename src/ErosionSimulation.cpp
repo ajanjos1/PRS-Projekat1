@@ -53,6 +53,17 @@ namespace prs
         for (std::size_t i = 0; i < _state.cellCount(); ++i)
             _state.bedrock[i] = depth > 0.0 ? terrain.elevation[i] - depth : std::numeric_limits<double>::lowest();
 
+        // Četkica erozije: izvan obojenog dijela je "stijena" odmah ispod površine, pa se tu teren ne može sniziti.
+        // Oba rješavača (globalni i lokalni korak) eroziju ograničavaju istim poljem bedrock, pa maska važi za oba.
+        if (!config.erosionMask.empty())
+        {
+            if (config.erosionMask.size() != _state.cellCount())
+                throw std::invalid_argument("Maska četkice erozije nije iste veličine kao teren");
+            for (std::size_t i = 0; i < _state.cellCount(); ++i)
+                if (!config.erosionMask[i])
+                    _state.bedrock[i] = terrain.elevation[i];
+        }
+
         // Oblak: maska ćelija na koje pada kiša (prazna = cijela mapa).
         if (const std::string areaProblem = config.rainArea.validate(_state.width, _state.height); !areaProblem.empty())
             throw std::invalid_argument(areaProblem);

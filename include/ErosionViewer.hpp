@@ -18,6 +18,7 @@ namespace prs::viewer
         std::vector<float> erodedMeters;   // teren nakon simulacije b [m]
         std::vector<float> waterMaxDepthMeters; // opciono: najveća dubina vode [m] (prazno = nema)
         std::string runtimeDirectory;     // folder sa assets/shaders i config/settings.json renderera
+        std::string texturePath;          // opciono: slika koja se odmah stavi na teren (npr. <ime>.tekstura.png); apsolutna putanja
     };
 
     // true ako je program izgrađen s rendererom.

@@ -52,9 +52,13 @@
   #simInfo code { word-break: break-all; }
   .ok { color: var(--ok); }
   progress { width: 100%; height: 10px; }
+  .seg { gap: 14px; }
+  .seg label { display: flex; gap: 5px; align-items: center; cursor: pointer; }
+  .grid2.wide { grid-template-columns: 1fr 150px; }
   canvas#preview { width: 100%; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 6px; background: #000; display: block; }
   code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
   .grid2 { display: grid; grid-template-columns: 1fr 96px; gap: 6px 8px; align-items: center; margin: 6px 0; }
+  .grid2 input[type=text] { text-align: left; }
   .grid2 input, .grid2 select { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; text-align: right; }
   .grid2 select { text-align: left; }
   #cloudSec canvas#preview { cursor: crosshair; touch-action: none; }
@@ -65,15 +69,48 @@
 <body>
 <div id="side">
   <h1>Birač terena</h1>
-  <p class="muted">Odaberite dio Zemlje, a stranica će napraviti 16-bitnu height mapu i pripadni <code>.terrain.json</code>
-  (veličina ćelije, minimalna i maksimalna visina u metrima). Zatim na pregledu terena nacrtate <b>oblak</b> (gdje pada kiša)
-  i upišete padavine. Program <code>prs_erosion</code> sve to učita – u konzoli se ništa ne unosi.</p>
+  <p class="muted">Odaberite dio Zemlje (ili generišite proceduralni teren po tipu i sjemenu), a stranica će napraviti 16-bitnu
+  height mapu i pripadni <code>.terrain.json</code> (veličina ćelije, minimalna i maksimalna visina u metrima). Zatim na pregledu
+  terena nacrtate <b>oblak</b> (gdje pada kiša), po želji <b>četkicom obojite</b> dio na kojem se računa erozija, i upišete padavine. Program <code>prs_erosion</code> sve to učita – u konzoli se ništa ne unosi.</p>
 
   <div id="linked" class="note linked" hidden><b>Povezano s programom.</b> Nakon „Generiši teren“ nacrtajte oblak i upišite
   padavine, pa kliknite „Pokreni simulaciju“ – teren, metapodaci i padavine se šalju u <code>prs_erosion</code>, ništa ne treba preuzimati.
   Napredak simulacije se prikazuje na ovoj stranici.</div>
 
-  <h2>1. Područje</h2>
+  <h2>1. Izvor terena</h2>
+  <div class="row seg" role="radiogroup">
+    <label><input type="radio" name="srcKind" value="map" checked> Stvarni teren (karta)</label>
+    <label><input type="radio" name="srcKind" value="proc"> Proceduralni teren</label>
+  </div>
+
+  <div id="procSrc" hidden>
+    <p class="muted">Teren se pravi iz šuma, bez interneta. Odaberite tip terena; <b>sjeme bioma</b> određuje raspored
+    područja (mješavina), a <b>sjeme detalja</b> sitni reljef – isto sjeme uvijek daje isti teren.</p>
+    <div class="grid2 wide">
+      <label for="procType">Tip terena</label>
+      <select id="procType">
+        <option value="mix" selected>Mješavina bioma</option>
+        <option value="mountains">Planine (grebeni)</option>
+        <option value="hills">Brda</option>
+        <option value="plateau">Visoravni s terasama</option>
+        <option value="valleys">Vijugave doline</option>
+        <option value="craters">Kupe i kotline</option>
+        <option value="plains">Ravnica</option>
+      </select>
+      <label for="seedBiome">Sjeme bioma</label><input id="seedBiome" type="text" value="1234">
+      <label for="seedDetail">Sjeme detalja</label><input id="seedDetail" type="text" value="42">
+      <label for="biomeCount" class="mixOnly">Broj područja po stranici</label>
+      <select id="biomeCount" class="mixOnly"><option value="2">2 (velika)</option><option value="3" selected>3</option><option value="4">4</option><option value="6">6 (mala)</option></select>
+      <label for="procCell">Veličina ćelije (m)</label><input id="procCell" type="number" min="0.1" step="any" value="20">
+      <label for="procMin">Najniža visina (m)</label><input id="procMin" type="number" step="any" value="300">
+      <label for="procMax">Najviša visina (m)</label><input id="procMax" type="number" step="any" value="1800">
+    </div>
+    <div class="row"><button id="seedRandom" title="Nova nasumična sjemena">🎲 Nasumično sjeme</button>
+      <button id="seedDetailRandom" title="Novi detalji, isti raspored bioma">🎲 Samo detalji</button></div>
+  </div>
+
+  <div id="mapSrc">
+  <h2>Područje na karti</h2>
   <div class="row"><input id="q" type="text" placeholder="Pretraga mjesta (npr. Bjelašnica)"><button id="go">Traži</button></div>
   <div class="row">
     <button id="draw">Nacrtaj pravougaonik</button>
@@ -82,10 +119,12 @@
   </div>
   <p class="muted" id="hint">Kliknite „Nacrtaj pravougaonik“, pa povucite mišem preko karte.</p>
 
+  <div class="row"><label><input type="checkbox" id="sea" checked> Visine ispod 0 m (more) postavi na 0 m</label></div>
+  </div>
+
   <h2>2. Postavke</h2>
   <div class="row"><label for="px" style="flex:1">Najveća dimenzija slike (px)</label>
     <select id="px" style="flex:0 0 110px"><option>256</option><option selected>512</option><option>768</option><option>1024</option><option>1536</option><option>2048</option></select></div>
-  <div class="row"><label><input type="checkbox" id="sea" checked> Visine ispod 0 m (more) postavi na 0 m</label></div>
   <table id="plan"></table>
   <div id="planWarn"></div>
 
@@ -96,9 +135,19 @@
   <table id="result"></table>
 
   <div id="cloudSec" hidden>
-    <h2>4. Oblak i padavine</h2>
+    <h2>4. Oblak, četkica erozije i padavine</h2>
+    <div class="row seg" role="radiogroup">
+      <label><input type="radio" name="tool" value="cloud" checked> Oblak</label>
+      <label><input type="radio" name="tool" value="brush"> Četkica erozije</label>
+      <label><input type="radio" name="tool" value="erase"> Gumica</label>
+    </div>
     <p class="muted" id="cloudHint">Povucite mišem preko pregleda terena da nacrtate oblak – kiša pada samo ispod njega.</p>
     <canvas id="preview"></canvas>
+    <div class="row" id="brushRow">
+      <label for="brushSize">Veličina četkice</label><input id="brushSize" type="range" min="1" max="30" value="6" style="flex:1">
+      <span id="brushSizeTxt" class="muted" style="min-width:64px;text-align:right"></span>
+      <button id="maskClear">Obriši četkicu</button>
+    </div>
     <div class="row">
       <label for="cloudShape">Oblik oblaka</label>
       <select id="cloudShape" style="flex:1">
@@ -320,12 +369,31 @@ const TerrainPicker = (() => {
 
   /* ----------------------------------------------------------------- metapodaci + imena fajlova */
   function baseName(t) {
+    if (t.procedural) {
+      const clean = v => String(v).trim().replace(/[^A-Za-z0-9-]+/g, "").slice(0, 16) || "0";
+      return `proc_${t.procedural.type}_${clean(t.procedural.seedBiome)}-${clean(t.procedural.seedDetail)}_${t.width}x${t.height}`;
+    }
     const lat = (t.bbox.south + t.bbox.north) / 2, lon = (t.bbox.west + t.bbox.east) / 2;
     const f = (v, pos, neg, digits) => (v >= 0 ? pos : neg) + Math.abs(v).toFixed(3).padStart(digits + 4, "0");
     return `teren_${f(lat, "N", "S", 2)}_${f(lon, "E", "W", 3)}_${t.width}x${t.height}`;
   }
   function makeMetadata(t, opts = {}) {
     const base = baseName(t);
+    if (t.procedural) {
+      const P = t.procedural, typeLabel = P.type === "mix" ? "mješavina bioma" : PROC_TYPES[P.type].label.toLowerCase();
+      return {
+        formatVersion: 1,
+        heightmapFile: base + ".png",
+        width: t.width, height: t.height,
+        cellSizeMeters: Number(t.cellSizeMeters.toFixed(6)),
+        minElevationMeters: Number(t.min.toFixed(6)),
+        maxElevationMeters: Number(t.max.toFixed(6)),
+        encoding: "16-bit grayscale PNG; 0 = minElevationMeters, 65535 = maxElevationMeters (linearno)",
+        source: `Proceduralno generisan teren (${typeLabel}; sjeme bioma ${P.seedBiome}, sjeme detalja ${P.seedDetail})`,
+        procedural: { type: P.type, seedBiome: P.seedBiome, seedDetail: P.seedDetail, biomeCount: P.biomeCount },
+        createdBy: "PRS terrain_picker.html",
+      };
+    }
     return {
       formatVersion: 1,
       heightmapFile: base + ".png",
@@ -380,12 +448,226 @@ const TerrainPicker = (() => {
     };
     if (c.shape !== "everywhere") Object.assign(out, { cloudX0: round(Math.min(c.x0, c.x1)), cloudY0: round(Math.min(c.y0, c.y1)), cloudX1: round(Math.max(c.x0, c.x1)), cloudY1: round(Math.max(c.y0, c.y1)) });
     out.cloudCells = cloudCells(c, t.width, t.height);
+    // Četkica erozije: bez obojenog dijela ključ se ne piše (erozija na cijeloj mapi, kao i prije).
+    if (r.mask && r.mask.length === t.width * t.height) {
+      const n = maskCount(r.mask);
+      if (n > 0) { out.erosionMaskCells = n; out.erosionMaskRle = encodeMaskRle(r.mask); }
+    }
     out.createdBy = "PRS terrain_picker.html";
     return out;
   }
 
+
+  /* ----------------------------------------------------------------- proceduralni teren (tip terena + sjeme, biomi) */
+  // Bez interneta: teren se pravi iz šuma (Perlin, grebenasti šum, terase, iskrivljeni šum, Voronoi) – iste osnovne
+  // vrste kao u Webgl-Erosion (fbm, domain warp, terrace, voronoi, ridge). "Mješavina bioma" dijeli mapu na
+  // područja (kao biomi u Minecraftu): raspored i vrstu područja bira SJEME BIOMA, a sitni reljef SJEME DETALJA,
+  // pa se jedno može mijenjati, a drugo zadržati.
+  const PROC_TYPES = {
+    mountains: { label: "Planine (grebeni)", base: 0.22, amp: 0.78 },
+    hills:     { label: "Brda", base: 0.12, amp: 0.32 },
+    plateau:   { label: "Visoravni s terasama", base: 0.18, amp: 0.42 },
+    valleys:   { label: "Vijugave doline", base: 0.10, amp: 0.45 },
+    craters:   { label: "Kupe i kotline", base: 0.08, amp: 0.42 },
+    plains:    { label: "Ravnica", base: 0.0, amp: 0.07 },
+  };
+  const BIOME_TYPES = Object.keys(PROC_TYPES);
+
+  /** Sjeme iz teksta ili broja (isti tekst = isti teren). */
+  function seedFrom(text) {
+    const s = String(text ?? "").trim();
+    if (/^-?\d+$/.test(s)) return (parseInt(s, 10) >>> 0);
+    let h = 2166136261 >>> 0;                                  // FNV-1a
+    for (let i = 0; i < s.length; ++i) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    return h;
+  }
+  function mulberry32(a) {
+    return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+  /** 2D Perlinov šum (gradijenti na 12 smjerova), vrijednosti približno u [-1, 1]. */
+  function makePerlin(seed) {
+    const rnd = mulberry32(seed), p = new Uint8Array(512), perm = Array.from({ length: 256 }, (_, i) => i);
+    for (let i = 255; i > 0; --i) { const j = Math.floor(rnd() * (i + 1)); [perm[i], perm[j]] = [perm[j], perm[i]]; }
+    for (let i = 0; i < 512; ++i) p[i] = perm[i & 255];
+    const gx = new Float32Array(12), gy = new Float32Array(12);
+    for (let i = 0; i < 12; ++i) { gx[i] = Math.cos(i * Math.PI / 6); gy[i] = Math.sin(i * Math.PI / 6); }
+    const fade = t => t * t * t * (t * (t * 6 - 15) + 10);
+    return (x, y) => {
+      const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, X = xi & 255, Y = yi & 255;
+      const g = (ix, iy, dx, dy) => { const k = p[p[ix] + iy] % 12; return gx[k] * dx + gy[k] * dy; };
+      const n00 = g(X, Y, xf, yf), n10 = g(X + 1, Y, xf - 1, yf), n01 = g(X, Y + 1, xf, yf - 1), n11 = g(X + 1, Y + 1, xf - 1, yf - 1);
+      const u = fade(xf), v = fade(yf);
+      return 1.42 * ((n00 + (n10 - n00) * u) * (1 - v) + (n01 + (n11 - n01) * u) * v);
+    };
+  }
+  function makeNoise(seed) {
+    const perlin = makePerlin(seed), hash = mulberry32(seed ^ 0x9E3779B9), off = [];
+    for (let i = 0; i < 16; ++i) off.push([hash() * 1000, hash() * 1000]);
+    // Pojačanje 0.42 po oktavi: nagib sitnih oktava opada (sa 0.5 bi svaka oktava dala isti nagib i teren bi bio "zrnast").
+    const fbm = (x, y, oct = 5, k = 0) => {              // fraktalni šum, ~[-1, 1]
+      let s = 0, a = 0.5, f = 1, norm = 0;
+      for (let o = 0; o < oct; ++o) { s += a * perlin(x * f + off[(o + k) & 15][0], y * f + off[(o + k) & 15][1]); norm += a; a *= 0.42; f *= 2.03; }
+      return s / norm;
+    };
+    const ridged = (x, y, oct = 6) => {                   // grebenasti šum (oštri vrhovi), [0, 1]
+      let s = 0, a = 0.5, f = 1, w = 1, norm = 0;
+      for (let o = 0; o < oct; ++o) {
+        let n = 1 - Math.abs(perlin(x * f + off[o][0], y * f + off[o][1]));
+        n *= n; n *= w; w = Math.min(1, Math.max(0, n * 2));
+        s += a * n; norm += a; a *= 0.45; f *= 2.1;
+      }
+      return s / norm;
+    };
+    const cellHash = (ix, iy, k) => { const h = Math.imul(ix * 374761393 + iy * 668265263 + k * 2246822519 + seed, 1274126177); return ((h ^ (h >>> 13)) >>> 0) / 4294967296; };
+    const voronoi = (x, y) => {                           // udaljenost do najbližeg i drugog najbližeg središta
+      const xi = Math.floor(x), yi = Math.floor(y); let d1 = 9, d2 = 9;
+      for (let j = -1; j <= 1; ++j) for (let i = -1; i <= 1; ++i) {
+        const cx = xi + i + cellHash(xi + i, yi + j, 1), cy = yi + j + cellHash(xi + i, yi + j, 2);
+        const d = Math.hypot(x - cx, y - cy);
+        if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+      }
+      return [d1, d2];
+    };
+    return { perlin, fbm, ridged, voronoi, cellHash };
+  }
+  const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+  /** Oblik terena jedne vrste u tački (u, v) (koordinate su dijelovi duže stranice mape), približno u [0, 1]. */
+  function typeHeight(type, N, u, v) {
+    switch (type) {
+      case "mountains": {
+        const wx = 0.35 * N.fbm(u * 2, v * 2, 3, 3), wy = 0.35 * N.fbm(u * 2 + 5.2, v * 2 + 1.3, 3, 4);
+        const r = N.ridged(u * 3.2 + wx, v * 3.2 + wy, 7);
+        return Math.min(1, Math.pow(r, 1.35) * 1.15 + 0.08 * N.fbm(u * 2, v * 2, 2, 5));
+      }
+      case "hills": return 0.5 + 0.6 * N.fbm(u * 3.5, v * 3.5, 5, 1);
+      case "plateau": {
+        const n = Math.min(1, Math.max(0, 0.5 + 0.75 * N.fbm(u * 2.6, v * 2.6, 5, 2))), steps = 5;
+        const t = n * steps, f = Math.floor(t);
+        return (f + smooth(0.55, 0.8, t - f)) / steps + 0.015 * N.fbm(u * 24, v * 24, 3, 6);
+      }
+      case "valleys": {
+        // iskrivljeni šum (domain warping): ulaz šuma se pomjeri drugim šumom, pa grebeni i doline vijugaju
+        const qx = N.fbm(u * 1.6, v * 1.6, 3, 7), qy = N.fbm(u * 1.6 + 3.1, v * 1.6 + 7.7, 3, 8);
+        return Math.min(1, Math.max(0, 0.5 + 0.9 * N.fbm(u * 2.2 + 1.3 * qx, v * 2.2 + 1.3 * qy, 6, 11)));
+      }
+      case "craters": {
+        const [d1, d2] = N.voronoi(u * 4.5 + 0.2 * N.fbm(u * 6, v * 6, 2, 12), v * 4.5 + 0.2 * N.fbm(u * 6 + 4, v * 6 + 4, 2, 13));
+        const cone = Math.max(0, 1 - d1 * 1.5), rim = smooth(0.05, 0.4, d2 - d1);
+        return 0.65 * cone * cone + 0.25 * rim + 0.1 * (0.5 + 0.5 * N.fbm(u * 10, v * 10, 4, 14));
+      }
+      case "plains": default:
+        return 0.5 + 0.45 * N.fbm(u * 2.5, v * 2.5, 4, 15);
+    }
+  }
+
+  /**
+   * Proceduralni teren. opts: { type, seedBiome, seedDetail, maxPx, cellSizeMeters, minMeters, maxMeters,
+   * biomeCount (približan broj područja po dužoj stranici, za "mix"), onProgress }.
+   * Vraća isti oblik kao buildTerrain (+ procedural, biomeShares).
+   */
+  async function buildProcedural(opts) {
+    const type = opts.type || "mix";
+    if (type !== "mix" && !PROC_TYPES[type]) throw new Error("Nepoznat tip terena: " + type);
+    const W = Math.max(16, Math.round(opts.width || opts.maxPx || 512)), H = Math.max(16, Math.round(opts.height || opts.maxPx || 512));
+    const cell = +opts.cellSizeMeters, lo = +opts.minMeters, hi = +opts.maxMeters;
+    if (!(cell > 0) || cell > 1000) throw new Error("Veličina ćelije mora biti između 0 i 1000 m.");
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || !(hi - lo >= 1)) throw new Error("Najviša visina mora biti bar 1 m iznad najniže.");
+    const sB = seedFrom(opts.seedBiome), sD = seedFrom(opts.seedDetail);
+    const N = makeNoise(sD), B = makeNoise(sB ^ 0x5bd1e995), L = Math.max(W, H);
+    const nb = Math.max(1, +opts.biomeCount || 3);
+    const raw = new Float32Array(W * H), dominant = type === "mix" ? new Uint8Array(W * H) : null;
+    const weights = new Float32Array(BIOME_TYPES.length);
+    // Biomi: središta na iskrivljenoj mreži (sjeme bioma), vrsta područja iz heša ćelije; mekani prelaz (softmin
+    // udaljenosti), pa se planine postepeno spuštaju u brda ili ravnicu umjesto stepenice na granici.
+    const biomeOf = (ix, iy) => Math.floor(B.cellHash(ix, iy, 7) * BIOME_TYPES.length) % BIOME_TYPES.length;
+    const tau = 0.16;
+    for (let y = 0; y < H; ++y) {
+      for (let x = 0; x < W; ++x) {
+        const u = (x + 0.5) / L, v = (y + 0.5) / L;
+        let h;
+        if (type !== "mix") {
+          h = typeHeight(type, N, u, v);
+        } else {
+          const bx = u * nb + 0.45 * B.fbm(u * 2.2, v * 2.2, 3, 1), by = v * nb + 0.45 * B.fbm(u * 2.2 + 7, v * 2.2 + 3, 3, 2);
+          const xi = Math.floor(bx), yi = Math.floor(by);
+          weights.fill(0);
+          const ds = [];
+          let dmin = 9;
+          for (let j = -1; j <= 1; ++j) for (let i = -1; i <= 1; ++i) {
+            const cx = xi + i + 0.15 + 0.7 * B.cellHash(xi + i, yi + j, 1), cy = yi + j + 0.15 + 0.7 * B.cellHash(xi + i, yi + j, 2);
+            const d = Math.hypot(bx - cx, by - cy); ds.push([d, biomeOf(xi + i, yi + j)]); if (d < dmin) dmin = d;
+          }
+          let wsum = 0;
+          for (const [d, b] of ds) { const w = Math.exp(-(d - dmin) / tau * 3); weights[b] += w; wsum += w; }
+          h = 0; let best = 0;
+          for (let b = 0; b < BIOME_TYPES.length; ++b) {
+            const w = weights[b] / wsum;
+            if (w > weights[best] / wsum) best = b;
+            if (w < 0.01) continue;
+            const T = PROC_TYPES[BIOME_TYPES[b]];
+            h += w * (T.base + T.amp * typeHeight(BIOME_TYPES[b], N, u, v));
+          }
+          dominant[y * W + x] = best;
+        }
+        raw[y * W + x] = h;
+      }
+      if ((y & 31) === 31) { opts.onProgress && opts.onProgress((y + 1) / H); await new Promise(r => setTimeout(r, 0)); }
+    }
+    let mn = Infinity, mx = -Infinity;
+    for (const h of raw) { if (h < mn) mn = h; if (h > mx) mx = h; }
+    if (!(mx - mn > 1e-9)) throw new Error("Generisani teren je potpuno ravan – promijenite sjeme ili tip.");
+    // Raspon [najniža, najviša] je za najviši mogući teren; svaka vrsta zauzima svoj dio (base + amp), pa ravnica
+    // ostaje ravnica (~7 % raspona), a planine idu do vrha – isto za jednu vrstu i za mješavinu bioma.
+    const elev = new Float32Array(W * H), data16 = new Uint16Array(W * H);
+    const T1 = type === "mix" ? null : PROC_TYPES[type];
+    let emin = Infinity, emax = -Infinity;
+    for (let i = 0; i < raw.length; ++i) {
+      const r01 = T1 ? T1.base + T1.amp * (raw[i] - mn) / (mx - mn) : raw[i];
+      const e = lo + (hi - lo) * Math.min(1, Math.max(0, r01));
+      elev[i] = e; if (e < emin) emin = e; if (e > emax) emax = e;
+    }
+    const k = 65535 / (emax - emin);
+    for (let i = 0; i < elev.length; ++i) data16[i] = Math.round((elev[i] - emin) * k);
+    let biomeShares = null;
+    if (dominant) {
+      const cnt = new Array(BIOME_TYPES.length).fill(0);
+      for (const d of dominant) ++cnt[d];
+      biomeShares = BIOME_TYPES.map((t, i) => ({ type: t, label: PROC_TYPES[t].label, share: cnt[i] / dominant.length })).filter(s => s.share > 0);
+    }
+    return {
+      width: W, height: H, cells: W * H, cellSizeMeters: cell, data16, elev, min: emin, max: emax,
+      widthKm: W * cell / 1000, heightKm: H * cell / 1000,
+      procedural: { type, seedBiome: String(opts.seedBiome ?? ""), seedDetail: String(opts.seedDetail ?? ""), biomeCount: nb },
+      biomeShares, biomeMap: dominant,
+    };
+  }
+
+  /* ----------------------------------------------------------------- četkica erozije (maska) */
+  /** Oboji (value 1) ili obriše (0) krug poluprečnika r [px] oko (cx, cy). Vraća okvir promjene ili null. */
+  function stampMask(mask, w, h, cx, cy, r, value) {
+    const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(w - 1, Math.ceil(cx + r));
+    const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(h - 1, Math.ceil(cy + r));
+    if (x0 > x1 || y0 > y1) return null;
+    const r2 = r * r;
+    for (let y = y0; y <= y1; ++y) for (let x = x0; x <= x1; ++x) {
+      const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+      if (dx * dx + dy * dy <= r2) mask[y * w + x] = value;
+    }
+    return { x0, y0, x1, y1 };
+  }
+  /** Isti zapis kao encodeMaskRle u programu: dužine nizova, naizmjenično 0 / 1, počinje nulama. */
+  function encodeMaskRle(mask) {
+    const out = []; let value = 0, run = 0;
+    for (let i = 0; i < mask.length; ++i) { const v = mask[i] ? 1 : 0; if (v !== value) { out.push(run); value = v; run = 0; } ++run; }
+    out.push(run);
+    return out.join(" ");
+  }
+  function maskCount(mask) { let n = 0; for (let i = 0; i < mask.length; ++i) n += mask[i] ? 1 : 0; return n; }
+
   return { plan, buildTerrain, buildMosaic, resample, encodePng16, makeMetadata, baseName, decodeTerrarium, crc32,
-           cloudCovers, cloudCells, validateRain, makeRainSettings };
+           cloudCovers, cloudCells, validateRain, makeRainSettings,
+           PROC_TYPES, seedFrom, buildProcedural, stampMask, encodeMaskRle, maskCount };
 })();
 window.TerrainPicker = TerrainPicker;
 
@@ -397,6 +679,10 @@ window.TerrainPicker = TerrainPicker;
   const fmt = (v, d = 1) => v.toLocaleString("bs", { minimumFractionDigits: d, maximumFractionDigits: d });
   let bounds = null, rect = null, last = null, drawing = false, drawOn = false;
   let terrain = null, baseImage = null, cloud = null;   // generisani teren, sjenčeni pregled i oblak (u pikselima slike)
+  let mask = null, maskCanvas = null, maskImg = null;   // četkica erozije: 1 = tu se računa erozija (prazno = svuda)
+  let hover = null;                                     // položaj miša nad pregledom (krug četkice)
+  const srcKind = () => document.querySelector('input[name="srcKind"]:checked').value;
+  const tool = () => document.querySelector('input[name="tool"]:checked').value;
 
   // Povezanost s programom: program otvara stranicu sa svog lokalnog servera (http://127.0.0.1:<port>/?token=...).
   // Otvorena kao obični fajl, stranica radi kao i prije (samo preuzimanje).
@@ -555,9 +841,27 @@ window.TerrainPicker = TerrainPicker;
   }
 
   function row(k, v) { return `<tr><td>${k}</td><td>${v}</td></tr>`; }
+  function procOptions() {
+    const n = +$("px").value;
+    return { type: $("procType").value, seedBiome: $("seedBiome").value.trim() || "0", seedDetail: $("seedDetail").value.trim() || "0",
+             width: n, height: n, cellSizeMeters: parseFloat($("procCell").value), minMeters: parseFloat($("procMin").value),
+             maxMeters: parseFloat($("procMax").value), biomeCount: +$("biomeCount").value };
+  }
   function refreshPlan() {
     const t = $("plan"), w = $("planWarn"); w.innerHTML = "";
     $("make").disabled = true;
+    if (srcKind() === "proc") {
+      const o = procOptions(), notes = [];
+      t.innerHTML = row("Slika", `${o.width} × ${o.height} px (${fmt(o.width * o.height / 1e6, 2)} M ćelija)`)
+        + (o.cellSizeMeters > 0 ? row("Područje", `${fmt(o.width * o.cellSizeMeters / 1000, 2)} × ${fmt(o.height * o.cellSizeMeters / 1000, 2)} km`) : "")
+        + row("Visine", `${fmt(o.minMeters || 0, 0)} – ${fmt(o.maxMeters || 0, 0)} m`);
+      if (!(o.cellSizeMeters > 0) || o.cellSizeMeters > 1000) notes.push("Veličina ćelije mora biti između 0 i 1000 m.");
+      else if (!(o.maxMeters - o.minMeters >= 1)) notes.push("Najviša visina mora biti bar 1 m iznad najniže.");
+      else $("make").disabled = false;
+      if (o.width * o.height > 1.0e6) notes.push("Više od milion ćelija: simulacija može trajati satima. Za prvu probu uzmite 512 px.");
+      w.innerHTML = notes.map(n => `<div class="note warn">${n}</div>`).join("");
+      return;
+    }
     if (!bounds) { t.innerHTML = ""; return; }
     try {
       const pl = TerrainPicker.plan(bounds, +$("px").value);
@@ -602,6 +906,18 @@ window.TerrainPicker = TerrainPicker;
   };
   $("clear").onclick = () => { if (rect) map.removeLayer(rect); rect = null; bounds = null; refreshPlan(); $("hint").textContent = ""; };
   $("px").onchange = refreshPlan;
+  for (const id of ["procType", "seedBiome", "seedDetail", "biomeCount", "procCell", "procMin", "procMax"]) $(id).addEventListener("input", refreshPlan);
+  const randomSeed = () => String(Math.floor(Math.random() * 1e6));
+  $("seedRandom").onclick = () => { $("seedBiome").value = randomSeed(); $("seedDetail").value = randomSeed(); refreshPlan(); };
+  $("seedDetailRandom").onclick = () => { $("seedDetail").value = randomSeed(); refreshPlan(); };
+  function refreshSource() {
+    const proc = srcKind() === "proc";
+    $("procSrc").hidden = !proc; $("mapSrc").hidden = proc;
+    document.querySelectorAll(".mixOnly").forEach(e => { e.style.display = $("procType").value === "mix" ? "" : "none"; });
+    refreshPlan();
+  }
+  document.querySelectorAll('input[name="srcKind"]').forEach(r => r.addEventListener("change", refreshSource));
+  $("procType").addEventListener("change", refreshSource);
 
   async function search() {
     const q = $("q").value.trim(); if (!q) return;
@@ -656,7 +972,20 @@ window.TerrainPicker = TerrainPicker;
     const c = $("preview"); if (!baseImage) return;
     const g = c.getContext("2d");
     g.putImageData(baseImage, 0, 0);
+    if (maskCanvas) g.drawImage(maskCanvas, 0, 0);
+    if (hover && tool() !== "cloud") {
+      g.save(); g.beginPath(); g.arc(hover[0], hover[1], brushRadius(), 0, 2 * Math.PI);
+      g.lineWidth = Math.max(1, c.width / 400); g.strokeStyle = tool() === "erase" ? "rgba(255,255,255,0.9)" : "rgba(255,120,0,0.95)"; g.stroke(); g.restore();
+    }
     if (!cloud) return;
+    if (tool() !== "cloud") {          // dok se boji, oblak je samo obris (da se vidi boja četkice)
+      if (cloud.shape === "everywhere") return;
+      const x = Math.min(cloud.x0, cloud.x1), y = Math.min(cloud.y0, cloud.y1), w = Math.abs(cloud.x1 - cloud.x0), h = Math.abs(cloud.y1 - cloud.y0);
+      g.save(); g.beginPath();
+      if (cloud.shape === "ellipse") g.ellipse(x + w / 2, y + h / 2, Math.max(w / 2, 0.01), Math.max(h / 2, 0.01), 0, 0, 2 * Math.PI); else g.rect(x, y, w, h);
+      g.setLineDash([6, 4]); g.lineWidth = Math.max(1, c.width / 300); g.strokeStyle = "rgba(20, 80, 220, 0.9)"; g.stroke(); g.restore();
+      return;
+    }
     const lw = Math.max(1, c.width / 300);
     g.save();
     if (cloud.shape === "everywhere") {
@@ -681,9 +1010,53 @@ window.TerrainPicker = TerrainPicker;
     const c = $("preview"), r = c.getBoundingClientRect();
     return [Math.min(Math.max((e.clientX - r.left) / r.width * c.width, 0), c.width), Math.min(Math.max((e.clientY - r.top) / r.height * c.height, 0), c.height)];
   }
-  let dragStart = null;
+  /* ---- četkica erozije: boji se po pregledu; erozija se u programu računa samo u obojenom dijelu */
+  const brushRadius = () => terrain ? Math.max(0.75, +$("brushSize").value * Math.max(terrain.width, terrain.height) / 200) : 1;
+  function resetMask(t) {
+    mask = new Uint8Array(t.width * t.height);
+    maskCanvas = document.createElement("canvas"); maskCanvas.width = t.width; maskCanvas.height = t.height;
+    maskImg = maskCanvas.getContext("2d").createImageData(t.width, t.height);
+  }
+  function paintMaskImage(box) {
+    const w = terrain.width, d = maskImg.data;
+    for (let y = box.y0; y <= box.y1; ++y) for (let x = box.x0; x <= box.x1; ++x) {
+      const i = y * w + x, on = mask[i] !== 0;
+      d[4 * i] = 255; d[4 * i + 1] = 120; d[4 * i + 2] = 0; d[4 * i + 3] = on ? 120 : 0;
+    }
+    maskCanvas.getContext("2d").putImageData(maskImg, 0, 0, box.x0, box.y0, box.x1 - box.x0 + 1, box.y1 - box.y0 + 1);
+  }
+  function stampLine(a, b, value) {
+    const r = brushRadius(), len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(len / Math.max(0.5, r * 0.4)));
+    for (let k = 0; k <= n; ++k) {
+      const x = a[0] + (b[0] - a[0]) * k / n, y = a[1] + (b[1] - a[1]) * k / n;
+      const box = TerrainPicker.stampMask(mask, terrain.width, terrain.height, x, y, r, value);
+      if (box) paintMaskImage(box);
+    }
+  }
+  function refreshBrushUi() {
+    const t = tool();
+    $("brushRow").style.display = t === "cloud" ? "none" : "";
+    $("cloudHint").textContent = t === "cloud" ? "Povucite mišem preko pregleda terena da nacrtate oblak – kiša pada samo ispod njega."
+      : t === "brush" ? "Obojite mišem dio terena na kojem se računa erozija (narandžasto). Ako ništa nije obojeno, erozija se računa na cijeloj mapi."
+      : "Gumicom brišete obojeni dio.";
+    if (terrain) $("brushSizeTxt").textContent = "⌀ " + fmt(2 * brushRadius() * terrain.cellSizeMeters / 1000, 2) + " km";
+    $("preview").style.cursor = t === "cloud" ? "crosshair" : "none";
+    drawCloud();
+  }
+  document.querySelectorAll('input[name="tool"]').forEach(r => r.addEventListener("change", refreshBrushUi));
+  $("brushSize").addEventListener("input", refreshBrushUi);
+  $("maskClear").onclick = () => { if (!terrain) return; resetMask(terrain); drawCloud(); refreshRain(); };
+
+  let dragStart = null, brushLast = null;
   $("preview").addEventListener("pointerdown", e => {
     if (!terrain) return;
+    if (tool() !== "cloud") {
+      brushLast = canvasPoint(e);
+      stampLine(brushLast, brushLast, tool() === "brush" ? 1 : 0);
+      $("preview").setPointerCapture(e.pointerId);
+      drawCloud();
+      return;
+    }
     if ($("cloudShape").value === "everywhere") $("cloudShape").value = "ellipse";
     const [x, y] = canvasPoint(e);
     dragStart = [x, y];
@@ -692,12 +1065,22 @@ window.TerrainPicker = TerrainPicker;
     drawCloud();
   });
   $("preview").addEventListener("pointermove", e => {
+    if (tool() !== "cloud") {
+      hover = canvasPoint(e);
+      if (brushLast) { stampLine(brushLast, hover, tool() === "brush" ? 1 : 0); brushLast = hover; }
+      drawCloud();
+      return;
+    }
     if (!dragStart) return;
     const [x, y] = canvasPoint(e);
     cloud.x1 = x; cloud.y1 = y;
     drawCloud(); refreshRain();
   });
-  const endDrag = () => { if (!dragStart) return; dragStart = null; refreshRain(); };
+  const endDrag = () => {
+    if (brushLast) { brushLast = null; refreshRain(); return; }
+    if (!dragStart) return; dragStart = null; refreshRain();
+  };
+  $("preview").addEventListener("pointerleave", () => { hover = null; drawCloud(); });
   $("preview").addEventListener("pointerup", endDrag);
   $("preview").addEventListener("pointercancel", endDrag);
   $("cloudShape").onchange = () => {
@@ -713,7 +1096,7 @@ window.TerrainPicker = TerrainPicker;
   function currentRain() {
     if (!terrain || !cloud) return null;
     const r = { rainMillimeters: parseFloat($("rainMm").value), rainHours: parseFloat($("rainH").value),
-                runoffHours: $("runoffH").value === "" ? 0 : parseFloat($("runoffH").value), boundary: $("boundary").value, cloud };
+                runoffHours: $("runoffH").value === "" ? 0 : parseFloat($("runoffH").value), boundary: $("boundary").value, cloud, mask };
     const err = TerrainPicker.validateRain(r, terrain.width, terrain.height);
     $("rainErr").textContent = err;
     return err ? null : r;
@@ -729,6 +1112,9 @@ window.TerrainPicker = TerrainPicker;
     if (Number.isFinite(rainMm) && Number.isFinite(hours) && hours > 0) {
       rows += row("Intenzitet kiše", `${fmt(rainMm / hours, 1)} mm/h`) + row("Ukupno vode", `${fmt(rainMm / 1000 * cells * cellArea, 0)} m³`);
     }
+    const painted = mask ? TerrainPicker.maskCount(mask) : 0;
+    rows += row("Četkica erozije", painted ? `${fmt(painted * cellArea / 1e6, 2)} km² (${fmt(100 * painted / (t.width * t.height), 1)} % mape) – erozija samo tu`
+                                           : "nije korištena – erozija na cijeloj mapi");
     $("cloudInfo").innerHTML = rows;
     $("send").disabled = !r;
     if (last) last.rain = r ? new Blob([JSON.stringify(TerrainPicker.makeRainSettings(t, r), null, 2)], { type: "application/json" }) : null;
@@ -743,10 +1129,13 @@ window.TerrainPicker = TerrainPicker;
   $("make").onclick = async () => {
     $("make").disabled = true; $("dl").hidden = true; $("next").hidden = true; $("cloudSec").hidden = true; $("result").innerHTML = "";
     $("sentNote").hidden = true; $("sendRow").hidden = true;
-    const prog = $("prog"); prog.hidden = false; prog.value = 0; $("status").className = "muted"; $("status").textContent = "Preuzimam visinske pločice…";
+    const proc = srcKind() === "proc";
+    const prog = $("prog"); prog.hidden = false; prog.value = 0; $("status").className = "muted";
+    $("status").textContent = proc ? "Generišem proceduralni teren…" : "Preuzimam visinske pločice…";
     try {
       const sea = $("sea").checked;
-      const t = await TerrainPicker.buildTerrain(bounds, +$("px").value, { clampSea: sea, onProgress: f => { prog.value = f; } });
+      const t = proc ? await TerrainPicker.buildProcedural({ ...procOptions(), onProgress: f => { prog.value = f; } })
+                     : await TerrainPicker.buildTerrain(bounds, +$("px").value, { clampSea: sea, onProgress: f => { prog.value = f; } });
       $("status").textContent = "Pravim PNG…";
       const png = await TerrainPicker.encodePng16(t.width, t.height, t.data16);
       const meta = TerrainPicker.makeMetadata(t, { clampSea: sea });
@@ -754,13 +1143,16 @@ window.TerrainPicker = TerrainPicker;
       last = { name: meta.heightmapFile, png: new Blob([png], { type: "image/png" }), json: new Blob([json], { type: "application/json" }),
                jsonName: meta.heightmapFile.replace(/\.png$/, ".terrain.json"), rainName: meta.heightmapFile.replace(/\.png$/, ".kisa.json"), rain: null };
       terrain = t;
+      resetMask(t);
       if ($("cloudShape").value === "everywhere") $("cloudShape").value = "ellipse";
       cloud = defaultCloud(t);
       $("cloudSec").hidden = false;
       preview(t);
+      refreshBrushUi();
       refreshRain();
       $("result").innerHTML = row("Slika", `${t.width} × ${t.height} px`) + row("Veličina ćelije", `${fmt(t.cellSizeMeters, 3)} m`)
-        + row("Najniža tačka", `${fmt(t.min, 1)} m`) + row("Najviša tačka", `${fmt(t.max, 1)} m`) + row("Veličina PNG-a", `${fmt(png.length / 1024, 0)} KB`);
+        + row("Najniža tačka", `${fmt(t.min, 1)} m`) + row("Najviša tačka", `${fmt(t.max, 1)} m`) + row("Veličina PNG-a", `${fmt(png.length / 1024, 0)} KB`)
+        + (t.biomeShares ? row("Biomi", t.biomeShares.sort((a, b) => b.share - a.share).map(b => `${b.label} ${fmt(100 * b.share, 0)} %`).join("<br>")) : "");
       $("cmd").textContent = `prs_erosion --input tereni/${meta.heightmapFile} --rain-config tereni/${last.rainName}`;
       $("dl").hidden = false;
       $("status").className = "ok";
@@ -785,7 +1177,9 @@ window.TerrainPicker = TerrainPicker;
   };
 
   // za testiranje
-  window.__picker = { setBounds, map, getCloud: () => cloud, setCloud: c => { cloud = c; drawCloud(); refreshRain(); } };
+  window.__picker = { setBounds, map, getCloud: () => cloud, setCloud: c => { cloud = c; drawCloud(); refreshRain(); },
+                      getMask: () => mask, getTerrain: () => terrain, getLast: () => last };
+  refreshSource();
 })();
 </script>
 </body>

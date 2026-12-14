@@ -23,5 +23,15 @@ Chrome, Edge ili Firefox (koristi `CompressionStream` i `createImageBitmap`).
 - Jezgro (preuzimanje, uzorkovanje, kodiranje PNG-a) je dostupno kao `window.TerrainPicker` i testirano je u
   headless pregledniku s lažnim serverom pločica (poznata analitička funkcija visine: najveća greška 2 mm).
 - Format metapodataka: vidi `include/TerrainMetadata.hpp`; primjer: `tests/data/terrain_picker_sample.terrain.json`.
+- **Proceduralni teren** (izvor „Proceduralni teren“): bez interneta, iz šuma. Tipovi: planine (grebenasti šum), brda
+  (fraktalni šum), visoravni s terasama, vijugave doline (iskrivljeni šum, *domain warping*), kupe i kotline (Voronoi),
+  ravnica i **mješavina bioma** – mapa se podijeli na područja različitog tipa s mekim prelazima (kao biomi u Minecraftu).
+  Dva sjemena: *sjeme bioma* bira raspored i tip područja, *sjeme detalja* sitni reljef, pa se jedno može mijenjati a drugo
+  zadržati. Isto sjeme uvijek daje isti teren (`TerrainPicker.buildProcedural`). Rezultat je isti par PNG + `.terrain.json`
+  (bez `bbox`, s poljem `procedural`).
+- **Četkica erozije** (alat na pregledu terena): mišem se oboji dio terena (narandžasto), gumicom briše. Program tada
+  eroziju računa samo u obojenom dijelu – izvan njega teren se ne snižava, a voda teče i sediment se taloži svuda, pa
+  erodirani materijal tok nosi i niz padinu. Bez obojenog dijela erozija je na cijeloj mapi (kao prije). Maska ide u
+  `.kisa.json` kao `erosionMaskRle` (dužine nizova, red po red, naizmjenično neobojeno/obojeno).
 - Format padavina i oblaka (`<ime>.kisa.json`): vidi `RainSettings` u `include/TerrainMetadata.hpp`; ćelija je pod oblakom ako
   joj je središte unutar oblika – isto pravilo je u stranici (`TerrainPicker.cloudCovers`) i u programu (`RainArea::covers`).

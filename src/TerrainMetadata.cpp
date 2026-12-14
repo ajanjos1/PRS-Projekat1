@@ -246,7 +246,68 @@ namespace prs
             r.width = static_cast<int>(std::lround(*w));
         if (const auto h = readNumber(text, "height"))
             r.height = static_cast<int>(std::lround(*h));
+
+        const std::string rle = readString(text, "erosionMaskRle");
+        if (!rle.empty())
+        {
+            if (r.width <= 0 || r.height <= 0)
+                throw std::runtime_error("Četkica erozije: nedostaju dimenzije slike (width, height).");
+            r.erosionMask = decodeMaskRle(rle, r.width, r.height);
+            if (std::find(r.erosionMask.begin(), r.erosionMask.end(), std::uint8_t{1}) == r.erosionMask.end())
+                throw std::runtime_error("Četkica erozije ne pokriva nijednu ćeliju.");
+        }
         return r;
+    }
+
+    std::vector<std::uint8_t> decodeMaskRle(const std::string& rle, int width, int height)
+    {
+        const std::size_t total = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+        std::vector<std::uint8_t> mask;
+        mask.reserve(total);
+        std::uint8_t value = 0;
+        const char* p = rle.data();
+        const char* end = rle.data() + rle.size();
+        while (p < end)
+        {
+            while (p < end && (isSpace(*p) || *p == ','))
+                ++p;
+            if (p == end)
+                break;
+            unsigned long long run = 0;
+            const auto [next, ec] = std::from_chars(p, end, run);
+            if (ec != std::errc{})
+                throw std::runtime_error("Četkica erozije: neispravan zapis maske (erosionMaskRle).");
+            if (run > total - mask.size())
+                throw std::runtime_error("Četkica erozije: maska je veća od slike.");
+            mask.insert(mask.end(), static_cast<std::size_t>(run), value);
+            value = static_cast<std::uint8_t>(1 - value);
+            p = next;
+        }
+        if (mask.size() != total)
+            throw std::runtime_error("Četkica erozije: maska ne odgovara veličini slike (" + std::to_string(mask.size()) + " od " +
+                                     std::to_string(total) + " ćelija).");
+        return mask;
+    }
+
+    std::string encodeMaskRle(const std::vector<std::uint8_t>& mask)
+    {
+        std::string out;
+        std::uint8_t value = 0;
+        std::size_t run = 0;
+        for (const std::uint8_t m : mask)
+        {
+            const std::uint8_t v = m ? 1 : 0;
+            if (v != value)
+            {
+                out += std::to_string(run);
+                out += ' ';
+                value = v;
+                run = 0;
+            }
+            ++run;
+        }
+        out += std::to_string(run);
+        return out;
     }
 
     RainSettings loadRainSettings(const std::filesystem::path& file)
@@ -284,6 +345,29 @@ namespace prs
             config.rainArea.x1 *= fx;
             config.rainArea.y0 *= fy;
             config.rainArea.y1 *= fy;
+        }
+        config.erosionMask.clear();
+        if (!r.erosionMask.empty())
+        {
+            if (r.width == imageWidth && r.height == imageHeight)
+                config.erosionMask = r.erosionMask;
+            else
+            {
+                // Slika je smanjena/povećana: najbliži susjed (ćelija uzima vrijednost piksela maske ispod svog središta).
+                config.erosionMask.resize(static_cast<std::size_t>(imageWidth) * static_cast<std::size_t>(imageHeight));
+                for (int y = 0; y < imageHeight; ++y)
+                {
+                    const int sy = std::min(r.height - 1, static_cast<int>((y + 0.5) * r.height / imageHeight));
+                    for (int x = 0; x < imageWidth; ++x)
+                    {
+                        const int sx = std::min(r.width - 1, static_cast<int>((x + 0.5) * r.width / imageWidth));
+                        config.erosionMask[static_cast<std::size_t>(y) * imageWidth + x] =
+                            r.erosionMask[static_cast<std::size_t>(sy) * r.width + sx];
+                    }
+                }
+            }
+            if (config.erosionMaskCells() == 0)
+                return "Četkica erozije nakon promjene veličine slike ne pokriva nijednu ćeliju.";
         }
         return config.rainArea.validate(imageWidth, imageHeight);
     }
