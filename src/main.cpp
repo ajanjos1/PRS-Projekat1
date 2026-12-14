@@ -1,4 +1,4 @@
-// prs_erosion – konzolni simulator hidrauličke erozije terena metodom virtuelnih cijevi (OpenMP, CPU).
+// prs_erosion – simulator hidrauličke erozije terena metodom virtuelnih cijevi (OpenMP, CPU).
 //
 // Ulaz:  teren odabran na karti u pregledniku (16-bitni PNG + .terrain.json sa stvarnom skalom, stižu automatski)
 //        + ukupna kiša [L/m²] + trajanje kiše [h] (+ opcioni period oticanja)
@@ -6,14 +6,14 @@
 //        uz erodiranu height mapu (16-bitni PNG, ista skala), izvještaj i vizualizacije u output/<ime>/
 //
 // Načini rada:
-//   prs_erosion                         interaktivni meni ([1] Odaberi teren na karti, [2] Izlaz; sve na bosanskom)
+//   prs_erosion                         odmah otvara birač terena u pregledniku (bez menija u konzoli)
 //   prs_erosion --input tereni/x.png --rain 100 --hours 5 [opcije]   ponovo pokreni već odabrani teren (skripte)
 //   prs_erosion --help                  sve opcije
 //
 // Ručnog unosa height mape i njenih metapodataka (veličina ćelije, min/max visina, invertovanje) nema: skala
 // terena uvijek dolazi iz metapodataka birača terena (<ime>.terrain.json).
 //
-// Ovaj fajl sadrži SAMO konzolni interfejs: numerika je u ErosionSimulation (ne zna za konzolu ni slike),
+// Ovaj fajl sadrži SAMO pokretanje i ispis toka rada: numerika je u ErosionSimulation (ne zna za konzolu ni slike),
 // učitavanje u HeightmapIO, izvoz u ResultExport, prikaz u ErosionViewer (renderer).
 
 #include "ConsoleInput.hpp"
@@ -54,14 +54,11 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
-#else
-#include <sys/select.h> // provjera da li je korisnik pritisnuo Enter dok program čeka preglednik
 #endif
 
 namespace
 {
     using namespace prs;
-    using prs::console::Prompter;
 
     constexpr const char* kProgramVersion = "prs_erosion 2.1 (simulacija erozije, virtuelne cijevi, OpenMP)";
 
@@ -216,35 +213,24 @@ namespace
 #endif
     }
 
-    // Da li je korisnik nešto otkucao u konzoli (bez blokiranja) – za "Enter = odustani" dok program čeka preglednik.
-    bool consoleInputAvailable()
+    // true ako je konzolni prozor otvoren samo za ovaj program (dvoklik na .exe), a ne terminal iz kojeg je pokrenut.
+    bool ownsConsoleWindow()
     {
 #if defined(_WIN32)
-        const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
-        DWORD mode = 0;
-        if (!GetConsoleMode(in, &mode))
-        {
-            // ulaz nije konzola (preusmjeren iz fajla/cijevi): ima li nepročitanih bajtova?
-            DWORD available = 0;
-            return !PeekNamedPipe(in, nullptr, 0, nullptr, &available, nullptr) || available > 0;
-        }
-        DWORD events = 0;
-        if (!GetNumberOfConsoleInputEvents(in, &events) || events == 0)
-            return false;
-        std::vector<INPUT_RECORD> records(events);
-        DWORD read = 0;
-        PeekConsoleInputW(in, records.data(), events, &read);
-        for (DWORD i = 0; i < read; ++i)
-            if (records[i].EventType == KEY_EVENT && records[i].Event.KeyEvent.bKeyDown &&
-                records[i].Event.KeyEvent.wVirtualKeyCode == VK_RETURN)
-                return true;
-        return false;
+        DWORD ids[2];
+        return GetConsoleProcessList(ids, 2) == 1;
 #else
-        fd_set set;
-        FD_ZERO(&set);
-        FD_SET(0, &set);
-        timeval tv{};
-        return ::select(1, &set, nullptr, nullptr, &tv) > 0;
+        return false;
+#endif
+    }
+
+    // Kad je program pokrenut dvoklikom, prozor s ispisom se spusti na traku zadataka: sve se radi u pregledniku.
+    void minimizeOwnConsole()
+    {
+#if defined(_WIN32)
+        if (ownsConsoleWindow())
+            if (const HWND window = GetConsoleWindow())
+                ShowWindow(window, SW_MINIMIZE);
 #endif
     }
 
@@ -280,21 +266,15 @@ namespace
         return pathToUtf8(png);
     }
 
+    std::string browserState(const std::string& state, const std::string& terrain, const std::string& message);
+
     // Čeka da stranica birača (server već radi u pozadinskoj dretvi) pošalje teren, oblak i padavine.
-    // Vraća putanju spremljenog PNG-a; nullopt ako je korisnik pritisnuo Enter (povratak u meni).
-    std::optional<std::string> receiveFromBrowser(Prompter& ask, std::ostream& out, TerrainReceiver& server, bool& eof)
+    // Vraća putanju spremljenog PNG-a; nullopt ako teren nije mogao biti spremljen.
+    std::optional<std::string> receiveFromBrowser(std::ostream& out, TerrainReceiver& server)
     {
-        out << "Čekam teren iz preglednika... (Enter = povratak u meni)\n" << std::flush;
+        out << "Čekam teren iz preglednika... (izlaz: zatvorite ovaj prozor ili Ctrl+C)\n" << std::flush;
         while (!server.complete())
-        {
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
-            if (consoleInputAvailable())
-            {
-                if (!ask.readLine(""))
-                    eof = true;
-                return std::nullopt;
-            }
-        }
         const ReceivedTerrain received = server.take();
         // Odgovori stranici su već poslani; server ostaje upaljen (stranica preko njega prati napredak).
         try
@@ -308,6 +288,7 @@ namespace
         catch (const std::exception& e)
         {
             out << "\n  ! " << e.what() << "\n";
+            server.setProgress(browserState("greska", received.name, e.what()));
             return std::nullopt;
         }
     }
@@ -556,6 +537,9 @@ namespace
         const auto toFloat = [](const Grid2D<double>& g) { return std::vector<float>(g.values().begin(), g.values().end()); };
         view.originalMeters = toFloat(sim.initialTerrain());
         view.erodedMeters = toFloat(sim.state().terrain);
+        view.waterDepthMeters = toFloat(sim.state().water);
+        view.velocityX = toFloat(sim.state().velocityX);
+        view.velocityY = toFloat(sim.state().velocityY);
         view.waterMaxDepthMeters = toFloat(sim.state().maxWaterDepth);
         view.runtimeDirectory = rendererRuntimeDirectory();
         // Opciona tekstura terena pored height mape: <ime>.tekstura.png / .jpg (npr. satelitski snimak istog područja).
@@ -578,8 +562,9 @@ namespace
                    "    Ponovo izgradite projekat (CMake ga kopira pri svakom buildu).\n";
             return;
         }
-        out << "\nOtvaram renderer sa erodiranim terenom (crveno = erozija, plavo = taloženje).\n"
-               "Kamera: WASD + miš, TAB oslobađa miš, X sakriva panel. Zatvorite prozor za nastavak.\n"
+        out << "\nOtvaram renderer sa erodiranim terenom (crveno = erozija).\n"
+               "Dugmad na vrhu prozora: teren prije / poslije erozije i crvena oznaka erozije.\n"
+               "Kamera: povucite mapu lijevim klikom, WASD + miš, TAB oslobađa miš, X sakriva panel. Zatvorite prozor za nastavak.\n"
             << std::flush;
         const std::string error = viewer::showErodedTerrain(view);
         if (error.empty())
@@ -662,10 +647,10 @@ namespace
         return sim->statistics().aborted ? 3 : 0;
     }
 
-    // ------------------------------------------------------------------ interaktivni način
+    // ------------------------------------------------------------------ rad kroz preglednik
     // Teren primljen iz birača: učita sliku, njene metapodatke (skala terena) i padavine s oblakom (sve uneseno u
-    // pregledniku), pa pokrene simulaciju. Vraća false ako je korisnik zatvorio ulaz (EOF).
-    bool interactiveSession(std::ostream& out, const std::string& terrainPath, TerrainReceiver* browser)
+    // pregledniku), pa pokrene simulaciju.
+    void runReceivedTerrain(std::ostream& out, const std::string& terrainPath, TerrainReceiver* browser)
     {
         Job job;
         job.inputPath = terrainPath;
@@ -692,7 +677,7 @@ namespace
         catch (const std::exception& e)
         {
             out << "  ! Teren nije učitan: " << e.what() << "\n";
-            return true;
+            return;
         }
         const RasterInfo info = raster.info;
         printRasterInfo(out, info);
@@ -704,16 +689,16 @@ namespace
         {
             out << "  ! Teren nema upotrebljive metapodatke (" << pathToUtf8(terrainMetadataSidecar(pathFromUtf8(terrainPath)).filename())
                 << "); odaberite teren ponovo na karti.\n";
-            return true;
+            return;
         }
         job.scale = meta->scale;
         if (const std::string problem = job.scale.validate(); !problem.empty())
         {
             out << "  ! " << problem << "\n";
-            return true;
+            return;
         }
 
-        // 3) kiša i oblak – uneseni u pregledniku (<ime>.kisa.json), u konzoli se ništa ne pita
+        // kiša i oblak – uneseni u pregledniku (<ime>.kisa.json), u konzoli se ništa ne pita
         section(out, "KIŠA I OBLAK (iz preglednika)");
         try
         {
@@ -721,13 +706,13 @@ namespace
             if (const std::string areaProblem = applyRainSettings(rain, job.config, info.width, info.height); !areaProblem.empty())
             {
                 out << "  ! " << areaProblem << "\n";
-                return true;
+                return;
             }
         }
         catch (const std::exception& e)
         {
             out << "  ! Podaci o padavinama nisu upotrebljivi: " << e.what() << "\n";
-            return true;
+            return;
         }
         out << "Kiša: " << num(job.config.rainfall.totalMillimeters) << " L/m2 za " << num(job.config.rainfall.durationHours)
             << " h (" << num(job.config.rainfall.intensityMillimetersPerHour()) << " mm/h), oblak: " << job.config.rainArea.describe()
@@ -739,78 +724,57 @@ namespace
         if (!problem.empty())
         {
             out << "  ! " << problem << "\n";
-            return true;
+            return;
         }
 
         const Heightmap map = makeHeightmap(raster.normalized, job.scale, false, baseNameOf(job.inputPath));
         printSummary(out, job, info);
         failure.started = true;
         runJob(job, map, info, out, browser); // pokrenuto dugmetom „Pokreni simulaciju“ u pregledniku
-
-        return true;
     }
 
-    int interactive()
+    // Program bez argumenata: odmah otvori birač terena u pregledniku i simulira sve što stranica pošalje.
+    // Nema menija; program radi dok se njegov prozor ne zatvori. Vraća se samo ako birač ne može da se pokrene.
+    int browserMode()
     {
-        Prompter ask(std::cin, std::cout);
         printBanner(std::cout);
+        const auto html = findPickerHtml();
+        if (!html)
+        {
+            std::cerr << "GREŠKA: nije pronađen tools/terrain_picker.html (tražen u folderu programa i tekućem folderu).\n"
+                         "        Pokrenite program iz foldera projekta.\n";
+            return 1;
+        }
+        // Dvoklik na .exe postavlja tekući folder na build folder; tereni/ i output/ ipak pripadaju folderu projekta.
+        std::error_code ec;
+        fs::current_path(html->parent_path().parent_path(), ec);
+
         // Lokalni server za birač radi u pozadinskoj dretvi dok je program otvoren: stranica preko njega šalje
         // teren i prati napredak simulacije, i dok glavna dretva računa.
         TerrainReceiver server;
-        while (true)
+        if (const std::string error = server.start(*html); !error.empty())
         {
-            std::cout << "\n[1] Odaberi teren na karti (otvara preglednik)\n[2] Izlaz\n\n";
-            const auto choice = ask.readLine("Odaberite opciju:");
-            if (!choice)
-                return 0;
-            const std::string c = console::trim(*choice);
-            if (c == "1")
-            {
-                const auto html = findPickerHtml();
-                if (!html)
-                {
-                    std::cout << "  ! Nije pronađen tools/terrain_picker.html (tražen u folderu programa i tekućem folderu).\n"
-                                 "    Pokrenite program iz foldera projekta.\n";
-                    continue;
-                }
-                if (!server.running())
-                {
-                    if (const std::string error = server.start(*html); !error.empty())
-                    {
-                        std::cout << "\n  ! Lokalni server za birač terena nije pokrenut (" << error << ").\n";
-                        continue;
-                    }
-                    server.startBackground();
-                }
-                const bool pageOpened = openUrl(server.url());
-                std::cout << "\n" << (pageOpened ? "Otvaram birač terena u pregledniku:" : "  ! Preglednik se nije otvorio automatski. Otvorite ovu adresu:")
-                          << "\n  " << server.url() << "\n\n"
-                          << "Odaberite područje i kliknite „Generiši teren“, pa na pregledu terena nacrtajte oblak, upišite\n"
-                          << "padavine i kliknite „Pokreni simulaciju“ – sve stiže u program automatski, a napredak\n"
-                          << "simulacije se prikazuje na istoj stranici.\n";
-                while (true) // nakon simulacije u istoj kartici može se odmah odabrati sljedeći teren
-                {
-                    bool eof = false;
-                    const auto received = receiveFromBrowser(ask, std::cout, server, eof);
-                    if (eof)
-                        return 0;
-                    if (!received)
-                        break;
-                    server.setBusy(true);
-                    const bool more = interactiveSession(std::cout, *received, &server);
-                    server.setBusy(false);
-                    if (!more)
-                        return 0;
-                    std::cout << "\nU pregledniku možete odabrati sljedeći teren (ili pritisnite Enter za povratak u meni).\n";
-                }
-            }
-            else if (c == "2" || c == "q" || c == "exit" || c == "izlaz")
-            {
-                std::cout << "Doviđenja.\n";
-                return 0;
-            }
-            else
-                std::cout << "  ! Nepoznata opcija \"" << c << "\". Odaberite 1 ili 2.\n";
+            std::cerr << "GREŠKA: lokalni server za birač terena nije pokrenut (" << error << ").\n";
+            return 1;
+        }
+        server.startBackground();
+        const bool pageOpened = openUrl(server.url());
+        std::cout << "\n" << (pageOpened ? "Otvaram birač terena u pregledniku:" : "  ! Preglednik se nije otvorio automatski. Otvorite ovu adresu:")
+                  << "\n  " << server.url() << "\n\n"
+                  << "Odaberite područje i kliknite „Generiši teren“, pa na pregledu terena nacrtajte oblak, upišite\n"
+                  << "padavine i kliknite „Pokreni simulaciju“ – sve stiže u program automatski, a napredak\n"
+                  << "simulacije se prikazuje na istoj stranici. U ovom prozoru se ništa ne unosi.\n\n";
+        if (pageOpened)
+            minimizeOwnConsole();
+        while (true) // nakon simulacije se u istoj kartici može odmah odabrati sljedeći teren
+        {
+            const auto received = receiveFromBrowser(std::cout, server);
+            if (!received)
+                continue;
+            server.setBusy(true);
+            runReceivedTerrain(std::cout, *received, &server);
+            server.setBusy(false);
+            std::cout << "\nU pregledniku možete odabrati sljedeći teren.\n";
         }
     }
 
@@ -820,7 +784,7 @@ namespace
         const SimulationConfig d;
         out << kProgramVersion << "\n\n"
             << "Upotreba:\n"
-            << "  prs_erosion                          interaktivni meni (teren se bira na karti u pregledniku)\n"
+            << "  prs_erosion                          odmah otvara birač terena u pregledniku\n"
             << "  prs_erosion --input FAJL --rain MM --hours H [opcije]\n\n"
             << "Obavezno u načinu komandne linije:\n"
             << "  --input FAJL        teren iz birača terena (npr. tereni/<ime>.png); uz njega mora postojati\n"
@@ -1133,7 +1097,13 @@ int main(int argc, char** argv)
         const std::vector<std::string> args = utf8Arguments(argc, argv);
         if (args.size() > 1)
             return commandLineMode(args);
-        return interactive();
+        const int code = browserMode();
+        if (ownsConsoleWindow()) // pokrenuto dvoklikom: ostavi poruku o grešci vidljivom
+        {
+            std::cerr << "\nPritisnite Enter za izlaz.";
+            std::cin.get();
+        }
+        return code;
     }
     catch (const std::exception& e)
     {

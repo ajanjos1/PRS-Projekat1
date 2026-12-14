@@ -16,8 +16,10 @@ namespace prs::viewer
         double cellSizeMeters = 1.0;      // l [m]
         std::vector<float> originalMeters; // teren prije simulacije b0 [m], red po red (width * height)
         std::vector<float> erodedMeters;   // teren nakon simulacije b [m]
+        std::vector<float> waterDepthMeters;     // opciono: dubina vode na kraju simulacije [m] (prazno = nema)
+        std::vector<float> velocityX, velocityY; // opciono: brzina vode na kraju [m/s] (x = istok, y = jug)
         std::vector<float> waterMaxDepthMeters; // opciono: najveća dubina vode [m] (prazno = nema)
-        std::string runtimeDirectory;     // folder sa assets/shaders i config/settings.json renderera
+        std::string runtimeDirectory;     // folder sa assets/shaders, assets/textures i config/settings.json renderera
         std::string texturePath;          // opciono: slika koja se odmah stavi na teren (npr. <ime>.tekstura.png); apsolutna putanja
     };
 
